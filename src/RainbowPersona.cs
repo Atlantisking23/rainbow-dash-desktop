@@ -1,0 +1,911 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+
+namespace RainbowDashDesktop
+{
+    internal enum RainbowCue
+    {
+        None,
+        FastSprint,
+        SonicRainboom,
+        PatrolShowoff,
+        SecretEgghead,
+        EggheadCaught,
+        RestlessIdle,
+        WakeDefensive,
+        ManeGuard,
+        WingBrag,
+        TailStartle,
+        WaitingImpatient,
+        DefiantRetry,
+        QuickVictory,
+        BigVictory,
+        TankNap
+    }
+
+    internal sealed class RainbowLineSpec
+    {
+        public readonly string[] Lines;
+        public readonly int Priority;
+        public readonly int DurationMs;
+        public readonly int CooldownMs;
+
+        public RainbowLineSpec(int priority, int durationMs, int cooldownMs, params string[] lines)
+        {
+            Priority = priority;
+            DurationMs = durationMs;
+            CooldownMs = cooldownMs;
+            Lines = lines ?? new string[0];
+        }
+    }
+
+    internal static class RainbowLineCatalog
+    {
+        private static readonly Dictionary<RainbowCue, RainbowLineSpec> Specs = new Dictionary<RainbowCue, RainbowLineSpec>
+        {
+            { RainbowCue.FastSprint, new RainbowLineSpec(2, 2600, 6500,
+                "全速冲刺，抓稳了！",
+                "这点风速才刚热身！",
+                "跟得上我的尾迹吗？") },
+            { RainbowCue.SonicRainboom, new RainbowLineSpec(5, 3200, 4500,
+                "音速彩虹！帅呆了吧！",
+                "看好了，这就是小马谷最快！") },
+            { RainbowCue.PatrolShowoff, new RainbowLineSpec(2, 2800, 12000,
+                "刚才那圈酷上 20% 吧？",
+                "稍微活动下翅膀，状态满格！") },
+            { RainbowCue.SecretEgghead, new RainbowLineSpec(3, 3000, 5000,
+                "我才不是书呆子，我是在查资料！",
+                "嘘，正看到《无畏天马》精彩地方呢！") },
+            { RainbowCue.EggheadCaught, new RainbowLineSpec(4, 3200, 4500,
+                "喂！别抓包啊，我一直在帮你盯任务！",
+                "都说了不是书呆子，随时能起飞！") },
+            { RainbowCue.RestlessIdle, new RainbowLineSpec(1, 3000, 25000,
+                "还没新任务吗？翅膀都要生锈啦！",
+                "随时待命，快派点硬活来吧！") },
+            { RainbowCue.WakeDefensive, new RainbowLineSpec(3, 3200, 15000,
+                "我没睡！我只是在闭目养神！",
+                "才没偷懒，我一直在高空警戒呢！") },
+            { RainbowCue.ManeGuard, new RainbowLineSpec(3, 2800, 4500,
+                "嘿！别把我的酷炫发型弄乱了！",
+                "发型可是闪电飞马的门面！") },
+            { RainbowCue.WingBrag, new RainbowLineSpec(3, 2800, 4500,
+                "这双翅膀可是飞出过音速彩虹的！",
+                "羽毛亮得能反光，帅吧？") },
+            { RainbowCue.TailStartle, new RainbowLineSpec(3, 2800, 4500,
+                "喂！背后偷袭可不算本事！",
+                "想抓我尾巴？你还差得远呢！") },
+            { RainbowCue.WaitingImpatient, new RainbowLineSpec(3, 3200, 14000,
+                "喂，等你拍板呢，快点快点！",
+                "就差你点头啦，我准备起飞了！") },
+            { RainbowCue.DefiantRetry, new RainbowLineSpec(4, 3200, 8000,
+                "哼，这点小插曲不算什么，再来！",
+                "差一点而已，下一轮肯定拿下！") },
+            { RainbowCue.QuickVictory, new RainbowLineSpec(4, 3000, 6000,
+                "10 秒搞定，小菜一碟！",
+                "这速度，连闪电飞马队都得鼓掌！") },
+            { RainbowCue.BigVictory, new RainbowLineSpec(5, 3400, 6000,
+                "硬仗拿下！我就说交给我准没错！",
+                "搞定收工，今天也是最酷的！") },
+            { RainbowCue.TankNap, new RainbowLineSpec(2, 3400, 60000,
+                "呼……坦克，别飞太远……") }
+        };
+
+        public static RainbowLineSpec Get(RainbowCue cue)
+        {
+            RainbowLineSpec spec;
+            return Specs.TryGetValue(cue, out spec) ? spec : null;
+        }
+    }
+
+    internal sealed class RainbowBubbleFrame
+    {
+        public bool Visible;
+        public string Text;
+        public double Opacity;
+    }
+
+    internal sealed class RainbowBubbleController
+    {
+        public const long GlobalCooldownMs = 1800;
+        public const long FadeInMs = 150;
+        public const long FadeOutMs = 240;
+
+        private readonly Dictionary<RainbowCue, long> cueCooldownUntil = new Dictionary<RainbowCue, long>();
+        private readonly Dictionary<RainbowCue, int> cueRotation = new Dictionary<RainbowCue, int>();
+        private long globalCooldownUntil;
+        private long lastNow;
+
+        public RainbowCue ActiveCue { get; private set; }
+        public string Text { get; private set; }
+        public long ShownAtMs { get; private set; }
+        public long ExpiresAtMs { get; private set; }
+        public int Priority { get; private set; }
+
+        public bool Trigger(RainbowCue cue, long nowMs, bool enabled)
+        {
+            long now = Clock(nowMs);
+            if (!enabled || cue == RainbowCue.None) return false;
+            RainbowLineSpec spec = RainbowLineCatalog.Get(cue);
+            if (spec == null || spec.Lines.Length == 0) return false;
+
+            if (ActiveCue != RainbowCue.None && now >= ExpiresAtMs)
+                ResetActive();
+
+            long cueReadyAt;
+            if (cueCooldownUntil.TryGetValue(cue, out cueReadyAt) && now < cueReadyAt)
+                return false;
+
+            if (ActiveCue != RainbowCue.None)
+            {
+                if (spec.Priority < Priority) return false;
+                if (spec.Priority == Priority && now < globalCooldownUntil) return false;
+            }
+            else if (now < globalCooldownUntil)
+            {
+                return false;
+            }
+
+            int index;
+            cueRotation.TryGetValue(cue, out index);
+            string line = spec.Lines[index % spec.Lines.Length];
+            cueRotation[cue] = (index + 1) % spec.Lines.Length;
+
+            ActiveCue = cue;
+            Text = line;
+            ShownAtMs = now;
+            ExpiresAtMs = now + Math.Max(FadeInMs + FadeOutMs + 1, spec.DurationMs);
+            Priority = spec.Priority;
+            globalCooldownUntil = now + GlobalCooldownMs;
+            cueCooldownUntil[cue] = now + spec.CooldownMs;
+            return true;
+        }
+
+        public RainbowBubbleFrame Sample(long nowMs, bool eligible, bool reduceMotion)
+        {
+            long now = Clock(nowMs);
+            if (ActiveCue != RainbowCue.None && now >= ExpiresAtMs)
+                ResetActive();
+            if (!eligible || ActiveCue == RainbowCue.None || String.IsNullOrEmpty(Text))
+                return new RainbowBubbleFrame { Visible = false, Text = "", Opacity = 0 };
+
+            double opacity = 1.0;
+            if (!reduceMotion)
+            {
+                long age = Math.Max(0, now - ShownAtMs);
+                long remaining = Math.Max(0, ExpiresAtMs - now);
+                double fadeIn = age < FadeInMs ? (double)age / FadeInMs : 1.0;
+                double fadeOut = remaining < FadeOutMs ? (double)remaining / FadeOutMs : 1.0;
+                opacity = Math.Max(0.0, Math.Min(1.0, Math.Min(fadeIn, fadeOut)));
+            }
+            return new RainbowBubbleFrame { Visible = true, Text = Text, Opacity = opacity };
+        }
+
+        public bool IsFading(long nowMs, bool eligible, bool reduceMotion)
+        {
+            long now = Clock(nowMs);
+            if (reduceMotion || !eligible || ActiveCue == RainbowCue.None || now >= ExpiresAtMs) return false;
+            return now - ShownAtMs < FadeInMs || ExpiresAtMs - now < FadeOutMs;
+        }
+
+        public void Clear()
+        {
+            ResetActive();
+        }
+
+        private void ResetActive()
+        {
+            ActiveCue = RainbowCue.None;
+            Text = null;
+            ShownAtMs = 0;
+            ExpiresAtMs = 0;
+            Priority = 0;
+        }
+
+        private long Clock(long nowMs)
+        {
+            lastNow = Math.Max(lastNow, Math.Max(0, nowMs));
+            return lastNow;
+        }
+    }
+
+    internal struct ContrailNode
+    {
+        public double OffsetX;
+        public double OffsetY;
+        public double Intensity;
+    }
+
+    internal sealed class SprintFrame
+    {
+        public double SpeedDipPerSec;
+        public double ContrailIntensity;
+        public double BankAngleDeg;
+        public double RainboomProgress;
+        public ContrailNode[] Trail;
+        public bool Active;
+    }
+
+    internal sealed class SprintDynamicsController
+    {
+        public const double HighSpeedThresholdDipPerSec = 500.0;
+        public const double FullContrailSpeedDipPerSec = 1200.0;
+        public const double RainboomSweepDistanceDip = 360.0;
+        public const double MaxBankAngleDeg = 7.0;
+        public const long RainboomDurationMs = 560;
+        public const long DragRainboomCooldownMs = 4000;
+        public const long DirectRainboomCooldownMs = 2500;
+        public const long DecayDurationMs = 320;
+        public const double MaxTrailLengthDip = 88.0;
+        private const int MaxTrailSamples = 14;
+        private static readonly ContrailNode[] EmptyTrail = new ContrailNode[0];
+
+        private struct TrailSample
+        {
+            public double X;
+            public double Y;
+            public long TimeMs;
+            public double Intensity;
+        }
+
+        private readonly List<TrailSample> samples = new List<TrailSample>();
+        private bool dragging;
+        private bool hasPosition;
+        private Point currentPosition;
+        private long lastSampleAt;
+        private long releaseAt = -1;
+        private long lastNow;
+        private double smoothedVx;
+        private double smoothedVy;
+        private double smoothedSpeed;
+        private double contrailIntensity;
+        private double bankAngleDeg;
+        private double releaseContrailIntensity;
+        private double releaseBankAngleDeg;
+        private double highSpeedSweepDip;
+        private long rainboomStartedAt = -1;
+        private long lastRainboomAt = -100000;
+
+        public double CurrentContrailIntensity { get { return contrailIntensity; } }
+
+        public void BeginDrag(Point screenPos, long nowMs)
+        {
+            long now = Clock(nowMs);
+            dragging = true;
+            hasPosition = true;
+            currentPosition = screenPos;
+            lastSampleAt = now;
+            releaseAt = -1;
+            smoothedVx = 0;
+            smoothedVy = 0;
+            smoothedSpeed = 0;
+            contrailIntensity = 0;
+            bankAngleDeg = 0;
+            highSpeedSweepDip = 0;
+            samples.Clear();
+            samples.Add(new TrailSample { X = screenPos.X, Y = screenPos.Y, TimeMs = now, Intensity = 0 });
+        }
+
+        public bool SampleDrag(Point screenPos, long nowMs, bool facesRight)
+        {
+            long now = Clock(nowMs);
+            if (!dragging) BeginDrag(screenPos, now);
+            long dt = now - lastSampleAt;
+            double dx = screenPos.X - currentPosition.X;
+            double dy = screenPos.Y - currentPosition.Y;
+            double dist = Math.Sqrt(dx * dx + dy * dy);
+            currentPosition = screenPos;
+
+            bool firedRainboom = false;
+            if (dt > 0)
+            {
+                if (dt > 260)
+                {
+                    smoothedVx = 0;
+                    smoothedVy = 0;
+                    smoothedSpeed = 0;
+                    highSpeedSweepDip = 0;
+                }
+                else
+                {
+                    double seconds = dt / 1000.0;
+                    double vx = Clamp(dx / seconds, -4000.0, 4000.0);
+                    double vy = Clamp(dy / seconds, -4000.0, 4000.0);
+                    double alpha = Math.Min(1.0, Math.Max(0.25, dt / 70.0));
+                    smoothedVx += (vx - smoothedVx) * alpha;
+                    smoothedVy += (vy - smoothedVy) * alpha;
+                    smoothedSpeed = Math.Sqrt(smoothedVx * smoothedVx + smoothedVy * smoothedVy);
+                    if (smoothedSpeed >= HighSpeedThresholdDipPerSec)
+                        highSpeedSweepDip += dist;
+                    else if (smoothedSpeed < 340.0)
+                        highSpeedSweepDip = Math.Max(0, highSpeedSweepDip - dt * 0.6);
+                }
+
+                double targetIntensity = smoothedSpeed < HighSpeedThresholdDipPerSec ? 0.0 :
+                    Clamp((smoothedSpeed - HighSpeedThresholdDipPerSec) / (FullContrailSpeedDipPerSec - HighSpeedThresholdDipPerSec), 0.18, 1.0);
+                double intensityBlend = targetIntensity >= contrailIntensity ? 0.65 : 0.35;
+                contrailIntensity += (targetIntensity - contrailIntensity) * intensityBlend;
+                if (contrailIntensity < 0.01) contrailIntensity = 0;
+
+                double facingSign = facesRight ? 1.0 : -1.0;
+                double verticalTilt = Clamp(smoothedVy / 220.0, -1.0, 1.0) * 5.5 * facingSign;
+                double horizontalTilt = Clamp(smoothedVx / 900.0, -1.0, 1.0) * 2.0;
+                double targetBank = Clamp(verticalTilt + horizontalTilt, -MaxBankAngleDeg, MaxBankAngleDeg);
+                bankAngleDeg += (targetBank - bankAngleDeg) * 0.55;
+
+                if (contrailIntensity > 0.01 || dist >= 2.0)
+                    AppendSample(screenPos, now, contrailIntensity);
+
+                if (highSpeedSweepDip >= RainboomSweepDistanceDip && now - lastRainboomAt >= DragRainboomCooldownMs)
+                {
+                    rainboomStartedAt = now;
+                    lastRainboomAt = now;
+                    highSpeedSweepDip = 0;
+                    firedRainboom = true;
+                }
+
+                lastSampleAt = now;
+            }
+            return firedRainboom;
+        }
+
+        public void EndDrag(long nowMs)
+        {
+            BeginDecay(Clock(nowMs));
+        }
+
+        public void EndPatrol(long nowMs)
+        {
+            BeginDecay(Clock(nowMs));
+        }
+
+        private void BeginDecay(long now)
+        {
+            if (!dragging && releaseAt >= 0) return;
+            dragging = false;
+            releaseAt = now;
+            releaseContrailIntensity = contrailIntensity;
+            releaseBankAngleDeg = bankAngleDeg;
+            highSpeedSweepDip = 0;
+            smoothedVx = 0;
+            smoothedVy = 0;
+            smoothedSpeed = 0;
+        }
+
+        public void TriggerRainboom(long nowMs)
+        {
+            long now = Clock(nowMs);
+            if (now - lastRainboomAt < DirectRainboomCooldownMs) return;
+            rainboomStartedAt = now;
+            lastRainboomAt = now;
+        }
+
+        public void SamplePatrol(Point position, long nowMs, bool facesRight, bool fastSwoop)
+        {
+            long now = Clock(nowMs);
+            if (!fastSwoop)
+            {
+                if (dragging || (contrailIntensity > 0 && releaseAt < 0)) BeginDecay(now);
+                return;
+            }
+
+            if (!hasPosition || releaseAt >= 0)
+            {
+                hasPosition = true;
+                currentPosition = position;
+                lastSampleAt = now;
+                releaseAt = -1;
+                samples.Clear();
+                double dir = facesRight ? -1.0 : 1.0;
+                for (int i = 4; i >= 1; i--)
+                    samples.Add(new TrailSample { X = position.X + dir * i * 16.0, Y = position.Y + i * 1.5, TimeMs = now - i * 40, Intensity = 0.78 });
+            }
+
+            long dt = now - lastSampleAt;
+            double dx = position.X - currentPosition.X;
+            double dy = position.Y - currentPosition.Y;
+            currentPosition = position;
+            releaseAt = -1;
+
+            double speed = dt > 0 ? Math.Sqrt(dx * dx + dy * dy) / (dt / 1000.0) : HighSpeedThresholdDipPerSec;
+            smoothedSpeed = Math.Max(HighSpeedThresholdDipPerSec * 1.35, speed);
+            contrailIntensity = Math.Max(contrailIntensity, 0.78);
+            bankAngleDeg = facesRight ? 3.2 : -3.2;
+
+            if (dt >= 16 || samples.Count == 0)
+            {
+                AppendSample(position, now, contrailIntensity);
+                lastSampleAt = now;
+            }
+        }
+
+        public SprintFrame Sample(long nowMs, bool enabled, bool reduceMotion)
+        {
+            long now = Clock(nowMs);
+            double rainboomProgress = -1.0;
+            if (rainboomStartedAt >= 0)
+            {
+                long age = now - rainboomStartedAt;
+                if (age >= 0 && age < RainboomDurationMs)
+                    rainboomProgress = (double)age / RainboomDurationMs;
+                else
+                    rainboomStartedAt = -1;
+            }
+
+            if (!enabled || reduceMotion)
+            {
+                return new SprintFrame
+                {
+                    SpeedDipPerSec = 0,
+                    ContrailIntensity = 0,
+                    BankAngleDeg = 0,
+                    RainboomProgress = -1.0,
+                    Trail = EmptyTrail,
+                    Active = false
+                };
+            }
+
+            double currentIntensity = contrailIntensity;
+            double currentBank = bankAngleDeg;
+            if (!dragging && releaseAt < 0 && (contrailIntensity > 0 || Math.Abs(bankAngleDeg) > 0.05) && now - lastSampleAt > 120)
+            {
+                releaseAt = lastSampleAt + 120;
+                releaseContrailIntensity = contrailIntensity;
+                releaseBankAngleDeg = bankAngleDeg;
+            }
+            if (!dragging && releaseAt >= 0)
+            {
+                long elapsed = Math.Max(0, now - releaseAt);
+                double decay = Math.Max(0.0, 1.0 - (double)elapsed / DecayDurationMs);
+                currentIntensity = releaseContrailIntensity * decay;
+                currentBank = releaseBankAngleDeg * decay;
+                if (decay <= 0)
+                {
+                    contrailIntensity = 0;
+                    bankAngleDeg = 0;
+                    releaseContrailIntensity = 0;
+                    releaseBankAngleDeg = 0;
+                    releaseAt = -1;
+                    samples.Clear();
+                }
+            }
+            else if (dragging && now - lastSampleAt > 120)
+            {
+                long idleAge = now - lastSampleAt - 120;
+                double decay = Math.Max(0.0, 1.0 - (double)idleAge / DecayDurationMs);
+                currentIntensity = contrailIntensity * decay;
+                currentBank = bankAngleDeg * decay;
+                if (decay <= 0)
+                {
+                    contrailIntensity = 0;
+                    bankAngleDeg = 0;
+                    smoothedSpeed = 0;
+                    smoothedVx = 0;
+                    smoothedVy = 0;
+                    samples.Clear();
+                }
+            }
+
+            PruneSamples(now);
+            ContrailNode[] trail = EmptyTrail;
+            if (samples.Count > 0 && currentIntensity > 0.01)
+            {
+                List<ContrailNode> nodes = new List<ContrailNode>(samples.Count);
+                for (int i = 0; i < samples.Count; i++)
+                {
+                    TrailSample s = samples[i];
+                    double ageFactor = Math.Max(0.0, 1.0 - (double)Math.Max(0, now - s.TimeMs) / DecayDurationMs);
+                    double nodeIntensity = Math.Min(1.0, Math.Max(s.Intensity, currentIntensity) * ageFactor);
+                    if (nodeIntensity <= 0.01) continue;
+                    double ox = s.X - currentPosition.X;
+                    double oy = s.Y - currentPosition.Y;
+                    double len = Math.Sqrt(ox * ox + oy * oy);
+                    if (len > MaxTrailLengthDip)
+                    {
+                        double scale = MaxTrailLengthDip / len;
+                        ox *= scale;
+                        oy *= scale;
+                    }
+                    if (nodes.Count > 0)
+                    {
+                        ContrailNode prev = nodes[nodes.Count - 1];
+                        double ddx = ox - prev.OffsetX;
+                        double ddy = oy - prev.OffsetY;
+                        if (ddx * ddx + ddy * ddy < 6.25) continue;
+                    }
+                    nodes.Add(new ContrailNode
+                    {
+                        OffsetX = ox,
+                        OffsetY = oy,
+                        Intensity = nodeIntensity
+                    });
+                }
+                if (nodes.Count > 0) trail = nodes.ToArray();
+            }
+
+            bool active = currentIntensity > 0.01 || Math.Abs(currentBank) > 0.05 || rainboomProgress >= 0.0 || trail.Length > 0;
+            return new SprintFrame
+            {
+                SpeedDipPerSec = dragging ? smoothedSpeed : 0,
+                ContrailIntensity = currentIntensity,
+                BankAngleDeg = currentBank,
+                RainboomProgress = rainboomProgress,
+                Trail = trail,
+                Active = active
+            };
+        }
+
+        private void AppendSample(Point position, long now, double intensity)
+        {
+            samples.Add(new TrailSample { X = position.X, Y = position.Y, TimeMs = now, Intensity = intensity });
+            while (samples.Count > MaxTrailSamples) samples.RemoveAt(0);
+            PruneSamples(now);
+        }
+
+        private void PruneSamples(long now)
+        {
+            int removeCount = 0;
+            while (removeCount < samples.Count && now - samples[removeCount].TimeMs > DecayDurationMs)
+                removeCount++;
+            if (removeCount > 0) samples.RemoveRange(0, removeCount);
+        }
+
+        private long Clock(long nowMs)
+        {
+            lastNow = Math.Max(lastNow, Math.Max(0, nowMs));
+            return lastNow;
+        }
+
+        private static double Clamp(double value, double min, double max)
+        {
+            return Math.Max(min, Math.Min(max, value));
+        }
+    }
+
+    internal sealed class TouchDecision
+    {
+        public PetTouchPart Part;
+        public int ComboCount;
+        public string EnhancedAction;
+        public RainbowCue Cue;
+        public bool UseBlink;
+        public bool UseFeathers;
+        public bool UseReadingGaze;
+    }
+
+    internal sealed class TouchComboTracker
+    {
+        public const long ComboWindowMs = 2400;
+
+        private PetTouchPart lastPart;
+        private string lastState;
+        private long lastTapAt = -1;
+        private long lastNow;
+        private int comboCount;
+
+        public TouchDecision Register(PetTouchPart part, string state, long nowMs)
+        {
+            long now = lastNow = Math.Max(lastNow, Math.Max(0, nowMs));
+            string normalizedState = String.IsNullOrEmpty(state) ? "" : state.Trim().ToLowerInvariant();
+            if (part == lastPart && normalizedState == lastState && lastTapAt >= 0 && now - lastTapAt <= ComboWindowMs)
+                comboCount++;
+            else
+                comboCount = 1;
+
+            lastPart = part;
+            lastState = normalizedState;
+            lastTapAt = now;
+
+            if (normalizedState == "idle")
+            {
+                if (part == PetTouchPart.Head)
+                {
+                    if (comboCount >= 2)
+                    {
+                        int triggered = comboCount;
+                        ResetCombo();
+                        return new TouchDecision { Part = part, ComboCount = triggered, EnhancedAction = "hair", Cue = RainbowCue.ManeGuard };
+                    }
+                    return new TouchDecision { Part = part, ComboCount = 1, UseBlink = true, Cue = RainbowCue.None };
+                }
+                if (part == PetTouchPart.Wing)
+                    return new TouchDecision { Part = part, ComboCount = comboCount, UseFeathers = true, Cue = RainbowCue.WingBrag };
+                if (part == PetTouchPart.Flank || part == PetTouchPart.Tail)
+                    return new TouchDecision { Part = part, ComboCount = comboCount, EnhancedAction = "proud", Cue = RainbowCue.TailStartle };
+            }
+            else if (normalizedState == "working")
+            {
+                if (part == PetTouchPart.Book)
+                {
+                    if (comboCount >= 2)
+                    {
+                        int triggered = comboCount;
+                        ResetCombo();
+                        return new TouchDecision { Part = part, ComboCount = triggered, UseReadingGaze = true, Cue = RainbowCue.EggheadCaught };
+                    }
+                    return new TouchDecision { Part = part, ComboCount = 1, UseBlink = true, Cue = RainbowCue.SecretEgghead };
+                }
+                if (part == PetTouchPart.Head)
+                {
+                    if (comboCount >= 2)
+                    {
+                        int triggered = comboCount;
+                        ResetCombo();
+                        return new TouchDecision { Part = part, ComboCount = triggered, UseReadingGaze = true, Cue = RainbowCue.EggheadCaught };
+                    }
+                    return new TouchDecision { Part = part, ComboCount = 1, UseBlink = true, Cue = RainbowCue.None };
+                }
+            }
+
+            return new TouchDecision { Part = part, ComboCount = 0, Cue = RainbowCue.None };
+        }
+
+        public void Reset()
+        {
+            ResetCombo();
+        }
+
+        private void ResetCombo()
+        {
+            lastPart = PetTouchPart.General;
+            lastState = null;
+            lastTapAt = -1;
+            comboCount = 0;
+        }
+    }
+
+    internal sealed class AttitudePose
+    {
+        public double OffsetX;
+        public double OffsetY;
+        public double AngleDeg;
+        public bool Active;
+    }
+
+    internal sealed class RestlessPegasusController
+    {
+        public const long IdleRestlessDelayMs = 50000;
+        public const long IdleHopDurationMs = 720;
+        public const long DefiantDurationMs = 360;
+        public const long HoofTapIntervalMs = 4800;
+        public const long HoofTapDurationMs = 220;
+        public const int CooldownMinMs = 65000;
+        public const int CooldownMaxMs = 105000;
+
+        private readonly Random random;
+        private string observedState = "idle";
+        private long lastNow;
+        private long idleEligibleSince = -1;
+        private long nextHopCooldownUntil;
+        private bool hopActive;
+        private long hopStartedAt;
+        private bool defiantActive;
+        private long defiantStartedAt;
+        private long waitingEnteredAt = -1;
+        private RainbowCue pendingStateCue;
+
+        public RestlessPegasusController() : this(Environment.TickCount) { }
+        internal RestlessPegasusController(int seed) { random = new Random(seed); }
+
+        public void ObserveState(string state, long nowMs)
+        {
+            long now = Clock(nowMs);
+            string normalized = String.IsNullOrEmpty(state) ? "idle" : state.Trim().ToLowerInvariant();
+            if (normalized == observedState) return;
+            observedState = normalized;
+
+            if (normalized == "interrupted" || normalized == "error")
+            {
+                defiantActive = true;
+                defiantStartedAt = now;
+                waitingEnteredAt = -1;
+                hopActive = false;
+                idleEligibleSince = -1;
+                pendingStateCue = RainbowCue.DefiantRetry;
+            }
+            else if (normalized == "waiting")
+            {
+                waitingEnteredAt = now;
+                defiantActive = false;
+                hopActive = false;
+                idleEligibleSince = -1;
+                pendingStateCue = RainbowCue.WaitingImpatient;
+            }
+            else
+            {
+                defiantActive = false;
+                waitingEnteredAt = -1;
+                if (normalized != "idle")
+                {
+                    hopActive = false;
+                    idleEligibleSince = -1;
+                }
+            }
+        }
+
+        public void Postpone(long nowMs)
+        {
+            long now = Clock(nowMs);
+            hopActive = false;
+            idleEligibleSince = -1;
+            nextHopCooldownUntil = Math.Max(nextHopCooldownUntil, now + CooldownMinMs);
+        }
+
+        public AttitudePose Sample(bool idleEligible, string state, long nowMs, bool reduceMotion, out RainbowCue emittedCue)
+        {
+            long now = Clock(nowMs);
+            string normalized = String.IsNullOrEmpty(state) ? "idle" : state.Trim().ToLowerInvariant();
+            if (normalized != observedState) ObserveState(normalized, now);
+
+            emittedCue = pendingStateCue;
+            pendingStateCue = RainbowCue.None;
+
+            if (reduceMotion)
+            {
+                hopActive = false;
+                defiantActive = false;
+                if (!idleEligible) idleEligibleSince = -1;
+                return new AttitudePose();
+            }
+
+            if (defiantActive && (observedState == "interrupted" || observedState == "error"))
+            {
+                long age = now - defiantStartedAt;
+                if (age >= 0 && age < DefiantDurationMs)
+                {
+                    double t = (double)age / DefiantDurationMs;
+                    double damp = 1.0 - t;
+                    double wave = Math.Sin(t * Math.PI * 5.0);
+                    return new AttitudePose
+                    {
+                        OffsetX = wave * 4.5 * damp,
+                        OffsetY = 0,
+                        AngleDeg = wave * 1.8 * damp,
+                        Active = true
+                    };
+                }
+                defiantActive = false;
+            }
+
+            if (observedState == "waiting" && waitingEnteredAt >= 0)
+            {
+                long waitAge = now - waitingEnteredAt;
+                if (waitAge >= HoofTapIntervalMs)
+                {
+                    long phase = (waitAge - HoofTapIntervalMs) % HoofTapIntervalMs;
+                    if (phase < HoofTapDurationMs)
+                    {
+                        double u = Math.Sin(Math.PI * phase / HoofTapDurationMs);
+                        return new AttitudePose
+                        {
+                            OffsetX = 0,
+                            OffsetY = -3.5 * u,
+                            AngleDeg = -1.2 * u,
+                            Active = true
+                        };
+                    }
+                }
+                return new AttitudePose();
+            }
+
+            if (observedState == "idle")
+            {
+                if (!idleEligible)
+                {
+                    idleEligibleSince = -1;
+                    hopActive = false;
+                    return new AttitudePose();
+                }
+
+                if (idleEligibleSince < 0) idleEligibleSince = now;
+
+                if (!hopActive && now - idleEligibleSince >= IdleRestlessDelayMs && now >= nextHopCooldownUntil)
+                {
+                    hopActive = true;
+                    hopStartedAt = now;
+                    nextHopCooldownUntil = now + random.Next(CooldownMinMs, CooldownMaxMs + 1);
+                    if (emittedCue == RainbowCue.None) emittedCue = RainbowCue.RestlessIdle;
+                }
+
+                if (hopActive)
+                {
+                    long age = now - hopStartedAt;
+                    if (age >= 0 && age < IdleHopDurationMs)
+                    {
+                        double offsetY, angleDeg;
+                        if (age < 400)
+                        {
+                            double u = Math.Sin(Math.PI * age / 400.0);
+                            offsetY = -11.0 * u;
+                            angleDeg = -3.0 * u;
+                        }
+                        else
+                        {
+                            double u = Math.Sin(Math.PI * (age - 400) / 320.0);
+                            offsetY = -7.0 * u;
+                            angleDeg = 2.0 * u;
+                        }
+                        return new AttitudePose { OffsetX = 0, OffsetY = offsetY, AngleDeg = angleDeg, Active = true };
+                    }
+                    hopActive = false;
+                }
+            }
+
+            return new AttitudePose();
+        }
+
+        private long Clock(long nowMs)
+        {
+            lastNow = Math.Max(lastNow, Math.Max(0, nowMs));
+            return lastNow;
+        }
+    }
+
+    internal sealed class TankFrame
+    {
+        public bool Visible;
+        public double Opacity;
+        public double BobY;
+        public double PropellerAngle;
+        public RainbowCue EmittedCue;
+    }
+
+    internal sealed class NapEasterEggController
+    {
+        public const long DefaultTankDelayMs = 15 * 60 * 1000;
+        public const long FadeInMs = 600;
+
+        private readonly long delayMs;
+        private long sleepStartedAt = -1;
+        private long shownAt = -1;
+        private long lastNow;
+        private bool naturalCueEmitted;
+
+        public NapEasterEggController() : this(DefaultTankDelayMs) { }
+        internal NapEasterEggController(long tankDelayMs) { delayMs = Math.Max(0, tankDelayMs); }
+
+        public TankFrame Sample(bool sleeping, long nowMs, bool forcePreview, bool reduceMotion)
+        {
+            long now = lastNow = Math.Max(lastNow, Math.Max(0, nowMs));
+            if (!sleeping)
+            {
+                sleepStartedAt = -1;
+                naturalCueEmitted = false;
+            }
+            else if (sleepStartedAt < 0)
+            {
+                sleepStartedAt = now;
+            }
+
+            bool naturalReady = sleeping && sleepStartedAt >= 0 && now - sleepStartedAt >= delayMs;
+            bool active = forcePreview || naturalReady;
+            if (!active)
+            {
+                shownAt = -1;
+                return new TankFrame { Visible = false, Opacity = 0, BobY = 0, PropellerAngle = 0, EmittedCue = RainbowCue.None };
+            }
+
+            if (shownAt < 0) shownAt = now;
+            RainbowCue cue = RainbowCue.None;
+            if (naturalReady && !forcePreview && !naturalCueEmitted)
+            {
+                naturalCueEmitted = true;
+                cue = RainbowCue.TankNap;
+            }
+
+            long visibleAge = Math.Max(0, now - shownAt);
+            double opacity = reduceMotion || forcePreview ? 1.0 : Math.Min(1.0, (double)visibleAge / FadeInMs);
+            double bobY = reduceMotion ? 0.0 : Math.Sin(visibleAge / 1000.0 * Math.PI * 0.9) * 2.5;
+            double propeller = reduceMotion ? 0.0 : (visibleAge * 0.42) % 360.0;
+
+            return new TankFrame
+            {
+                Visible = true,
+                Opacity = opacity,
+                BobY = bobY,
+                PropellerAngle = propeller,
+                EmittedCue = cue
+            };
+        }
+    }
+}

@@ -116,6 +116,7 @@ namespace RainbowDashDesktop
             }
             AdvanceAnimation();
             AdvanceEdge();
+            AdvanceRainbowEffects(now);
             UpdateRenderCadence();
             SaveSettings();
         }

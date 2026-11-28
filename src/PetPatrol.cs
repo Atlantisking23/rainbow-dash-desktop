@@ -10,25 +10,33 @@ namespace RainbowDashDesktop
     internal sealed class PetPatrolRoute
     {
         public const long DurationMs = 1510;
+        public const long FastSwoopDurationMs = 980;
         public const long TakeoffLeadMs = 130;
         public const long LandingMs = 170;
         private const double MinDistance = 72;
         private const double MaxDistance = 168;
         private const double EdgeMargin = 24;
         private const double Lift = 26;
+        private const double FastSwoopLift = 34;
 
         public readonly Point Start, Landing;
         public readonly long StartedAt;
+        public readonly bool FastSwoop;
+        public long EffectiveDurationMs { get { return FastSwoop ? FastSwoopDurationMs : DurationMs; } }
         public bool FacesRight { get { return Landing.X > Start.X; } }
 
-        private PetPatrolRoute(Point start, Point landing, long now)
+        private PetPatrolRoute(Point start, Point landing, long now, bool fastSwoop)
         {
             Start = start;
             Landing = landing;
             StartedAt = now;
+            FastSwoop = fastSwoop;
         }
 
         public static PetPatrolRoute Plan(Rect window, Rect work, long now)
+        { return Plan(window, work, now, false); }
+
+        public static PetPatrolRoute Plan(Rect window, Rect work, long now, bool fastSwoop)
         {
             if (window.IsEmpty || work.IsEmpty || !work.Contains(window)) return null;
             double left = work.Left + EdgeMargin;
@@ -48,7 +56,7 @@ namespace RainbowDashDesktop
 
             double y = start.Y > (top + bottom) / 2 ? bottom : top;
             y = Limit(start.Y + Limit(y - start.Y, -EdgeMargin, EdgeMargin), top, bottom);
-            return new PetPatrolRoute(start, new Point(x, y), now);
+            return new PetPatrolRoute(start, new Point(x, y), now, fastSwoop);
         }
 
         public long Age(long now) { return Math.Max(0, now - StartedAt); }
@@ -66,19 +74,21 @@ namespace RainbowDashDesktop
         public double VerticalOffset(long now)
         {
             double progress = FlightProgress(now);
-            return progress <= 0 || progress >= 1 ? 0 : -Lift * Math.Sin(Math.PI * progress);
+            double lift = FastSwoop ? FastSwoopLift : Lift;
+            return progress <= 0 || progress >= 1 ? 0 : -lift * Math.Sin(Math.PI * progress);
         }
 
         private double FlightProgress(long now)
         {
-            double t = Limit((double)(Age(now) - TakeoffLeadMs) / (DurationMs - TakeoffLeadMs), 0, 1);
+            double t = Limit((double)(Age(now) - TakeoffLeadMs) / (EffectiveDurationMs - TakeoffLeadMs), 0, 1);
             return t * t * (3 - 2 * t);
         }
 
         public Rect CursorAvoidanceArea(Size windowSize)
         {
             Rect routeBounds = Rect.Union(new Rect(Start, windowSize), new Rect(Landing, windowSize));
-            routeBounds.Inflate(24, Lift + 24);
+            double lift = FastSwoop ? FastSwoopLift : Lift;
+            routeBounds.Inflate(24, lift + 24);
             return routeBounds;
         }
 
@@ -139,14 +149,18 @@ namespace RainbowDashDesktop
                 if (patrolRoute == null) { patrolReadyAt = now + PatrolRetryMs; return; }
                 saveTimer.Stop();
                 patrolLift.BeginAnimation(TranslateTransform.YProperty, null);
-                spriteImage.RenderTransform = patrolLift;
+                if (spriteTransformGroup != null && !Object.ReferenceEquals(spriteImage.RenderTransform, spriteTransformGroup))
+                    spriteImage.RenderTransform = spriteTransformGroup;
             }
 
             Point next = patrolRoute.Position(now);
             Left = next.X;
             Top = next.Y;
             patrolLift.Y = patrolRoute.VerticalOffset(now);
-            if (patrolRoute.Age(now) >= PetPatrolRoute.DurationMs) CancelPatrol(now);
+            long age = patrolRoute.Age(now);
+            if (patrolRoute.FastSwoop && age >= PetPatrolRoute.TakeoffLeadMs && age < patrolRoute.EffectiveDurationMs - PetPatrolRoute.LandingMs)
+                sprintDynamics.SamplePatrol(next, now, patrolRoute.FacesRight, true);
+            if (age >= patrolRoute.EffectiveDurationMs) CompletePatrol(now);
         }
 
         private PetPatrolRoute PlanPatrol(long now)
@@ -161,7 +175,8 @@ namespace RainbowDashDesktop
             {
                 if (!screen.Bounds.Contains(center)) continue;
                 Rect work = Rect.Intersect(screen.Bounds, screen.WorkArea);
-                PetPatrolRoute route = PetPatrolRoute.Plan(current, work, now);
+                bool fastSwoop = patrolTiming.Next(100) < 40;
+                PetPatrolRoute route = PetPatrolRoute.Plan(current, work, now, fastSwoop);
                 if (route == null) return null;
 
                 Point physical;
@@ -176,6 +191,20 @@ namespace RainbowDashDesktop
         private void SchedulePatrol(long now)
         { patrolReadyAt = now + patrolTiming.Next(55000, 90001); }
 
+        private void CompletePatrol(long now)
+        {
+            bool fastSwoop = patrolRoute != null && patrolRoute.FastSwoop;
+            CancelPatrol(now, true);
+            if (!CanPatrol()) return;
+            if (fastSwoop || patrolTiming.Next(100) < 50)
+                TriggerRainbowCue(RainbowCue.PatrolShowoff, now);
+            if (settings.PersonalityActions && !ReducedMotionActive && !enhancedAction.Active && (fastSwoop || patrolTiming.Next(100) < 60))
+            {
+                string flourish = patrolTiming.Next(2) == 0 ? "proud" : "hair";
+                StartEnhancedAction(flourish, false);
+            }
+        }
+
         private void CancelPatrol(long now, bool save = true)
         {
             if (patrolRoute == null)
@@ -184,7 +213,9 @@ namespace RainbowDashDesktop
                     patrolLift.BeginAnimation(TranslateTransform.YProperty, null);
                 return;
             }
+            bool wasFastSwoop = patrolRoute.FastSwoop;
             patrolRoute = null;
+            if (wasFastSwoop) sprintDynamics.EndPatrol(now);
             double height = patrolLift.Y;
             patrolLift.Y = 0;
             if (height < -.25 && IsVisible && !closing && !ReduceMotionEnabled)
@@ -200,6 +231,7 @@ namespace RainbowDashDesktop
             SchedulePatrol(now);
             restIdle.Reset(now);
             personality.Postpone(now);
+            restlessPegasus.Postpone(now);
             if (save) SaveSettings();
         }
 
@@ -211,7 +243,7 @@ namespace RainbowDashDesktop
             if (patrolRoute == null || !CanPatrol()) return false;
             long age = patrolRoute.Age(now);
             if (age < PetPatrolRoute.TakeoffLeadMs) return false;
-            if (age >= PetPatrolRoute.DurationMs - PetPatrolRoute.LandingMs)
+            if (age >= patrolRoute.EffectiveDurationMs - PetPatrolRoute.LandingMs)
             {
                 source = restArt.Get("awake-idle", 0);
                 family = "rest:awake-idle";

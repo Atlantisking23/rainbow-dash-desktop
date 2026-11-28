@@ -6,13 +6,12 @@ using System.Windows.Media.Imaging;
 
 namespace RainbowDashDesktop
 {
-    internal enum PetTouchPart { General, Head, Wing, Changing }
+    internal enum PetTouchPart { General, Head, Wing, Flank, Tail, Book, Changing }
 
     internal static class PetTouchRegions
     {
-        // Deliberately cover the face/ear and the visible feather area, leaving
-        // the body, tail, book and cloud to the ordinary click behavior.
-        // These points are on the authored 512-square cels before presentation.
+        private const double AuthoredCelSize = 512.0;
+
         private static readonly Point[] StandingHead = {
             new Point(261, 139), new Point(310, 136), new Point(366, 94), new Point(443, 100),
             new Point(469, 200), new Point(430, 213), new Point(437, 251), new Point(379, 274),
@@ -22,10 +21,23 @@ namespace RainbowDashDesktop
             new Point(249, 290), new Point(272, 290), new Point(290, 302), new Point(298, 323),
             new Point(308, 342), new Point(295, 356), new Point(272, 352), new Point(256, 335), new Point(246, 312)
         };
+        private static readonly Point[] StandingFlank = {
+            new Point(216, 294), new Point(250, 292), new Point(252, 334),
+            new Point(247, 376), new Point(218, 374), new Point(215, 332)
+        };
+        private static readonly Point[] StandingTail = {
+            new Point(78, 444), new Point(108, 330), new Point(126, 270), new Point(176, 248),
+            new Point(226, 256), new Point(246, 286), new Point(216, 324), new Point(204, 405),
+            new Point(160, 456), new Point(95, 458)
+        };
         private static readonly Point[] ReadingHead = {
             new Point(95, 152), new Point(143, 141), new Point(191, 126), new Point(252, 129),
             new Point(280, 190), new Point(274, 259), new Point(247, 288), new Point(205, 302),
             new Point(172, 300), new Point(162, 276), new Point(138, 265), new Point(115, 273), new Point(96, 228)
+        };
+        private static readonly Point[] ReadingBook = {
+            new Point(210, 314), new Point(272, 310), new Point(336, 312),
+            new Point(332, 396), new Point(274, 418), new Point(212, 396)
         };
         private static readonly Point[] GazeHead = {
             new Point(54, 225), new Point(80, 154), new Point(88, 132), new Point(160, 124),
@@ -36,37 +48,55 @@ namespace RainbowDashDesktop
             new Point(215, 312), new Point(231, 308), new Point(258, 311), new Point(266, 329),
             new Point(254, 352), new Point(236, 368), new Point(214, 366), new Point(210, 348)
         };
+        private static readonly Point[] GazeFlank = {
+            new Point(258, 314), new Point(292, 316), new Point(294, 352),
+            new Point(288, 386), new Point(260, 384), new Point(258, 348)
+        };
+        private static readonly Point[] GazeTail = {
+            new Point(266, 300), new Point(295, 270), new Point(345, 272), new Point(392, 302),
+            new Point(423, 454), new Point(366, 468), new Point(324, 434), new Point(298, 360)
+        };
         private static readonly Point[] ReadingGazeHead = {
             new Point(214, 149), new Point(253, 130), new Point(303, 131), new Point(358, 164),
             new Point(386, 155), new Point(403, 184), new Point(401, 222), new Point(376, 252),
             new Point(370, 277), new Point(344, 275), new Point(332, 297), new Point(293, 310),
             new Point(250, 283), new Point(230, 246), new Point(220, 256)
         };
+        private static readonly Point[] ReadingGazeBook = {
+            new Point(174, 316), new Point(235, 314), new Point(294, 318),
+            new Point(292, 398), new Point(234, 418), new Point(180, 398)
+        };
 
         public static PetTouchPart Classify(string family, AppearanceProfile profile, bool mirror, Point normalized)
         {
-            const double pixelsPerSourceUnit = SpriteAppearance.CanvasHeight / 512.0;
+            const double pixelsPerSourceUnit = SpriteAppearance.CanvasHeight / AuthoredCelSize;
             const double sideMargin = (SpriteAppearance.CanvasWidth - SpriteAppearance.CanvasHeight) / 2.0;
             double x = (normalized.X * SpriteAppearance.CanvasWidth - sideMargin) / pixelsPerSourceUnit;
             double y = normalized.Y * SpriteAppearance.CanvasHeight / pixelsPerSourceUnit;
             x = (x - profile.AnchorX * (1 - profile.Scale) - profile.OffsetX) / profile.Scale;
             y = (y - profile.AnchorY * (1 - profile.Scale) - profile.OffsetY) / profile.Scale;
-            Point authored = new Point(mirror ? 512 - x : x, y);
+            Point authored = new Point(mirror ? AuthoredCelSize - x : x, y);
             switch (family)
             {
                 case "rest:awake-idle":
                     if (Contains(StandingHead, authored)) return PetTouchPart.Head;
                     if (Contains(StandingWing, authored)) return PetTouchPart.Wing;
+                    if (Contains(StandingFlank, authored)) return PetTouchPart.Flank;
+                    if (Contains(StandingTail, authored)) return PetTouchPart.Tail;
                     break;
                 case "enhanced:gaze-idle":
                     if (Contains(GazeHead, authored)) return PetTouchPart.Head;
                     if (Contains(GazeWing, authored)) return PetTouchPart.Wing;
+                    if (Contains(GazeFlank, authored)) return PetTouchPart.Flank;
+                    if (Contains(GazeTail, authored)) return PetTouchPart.Tail;
                     break;
                 case "state:working":
                     if (Contains(ReadingHead, authored)) return PetTouchPart.Head;
+                    if (Contains(ReadingBook, authored)) return PetTouchPart.Book;
                     break;
                 case "enhanced:gaze-working":
                     if (Contains(ReadingGazeHead, authored)) return PetTouchPart.Head;
+                    if (Contains(ReadingGazeBook, authored)) return PetTouchPart.Book;
                     break;
             }
             return PetTouchPart.General;
@@ -87,10 +117,11 @@ namespace RainbowDashDesktop
 
     internal sealed partial class PetWindow
     {
-        private enum PetTouchReaction { None, AwakeBlink, ReadingBlink, Feathers, Greeting }
+        private enum PetTouchReaction { None, AwakeBlink, ReadingBlink, ReadingPeek, Feathers, Greeting }
         private static readonly int[] FeatherCelEnds = { 110, 215, 360, 520, 660, 860 };
         private const long PetAwayThresholdMs = 5 * 60 * 1000;
         private const long PetGreetingCooldownMs = 30 * 60 * 1000;
+        private readonly TouchComboTracker touchCombo = new TouchComboTracker();
         private PetTouchPart pressedPetPart;
         private string pressedPetState, petTouchPoseFamily, petTouchState;
         private bool petTouchPoseMirror, petHasInputSample;
@@ -124,23 +155,39 @@ namespace RainbowDashDesktop
             pressedPetPart = PetTouchRegions.Classify(petTouchPoseFamily, spriteAppearance.Profile(petTouchPoseFamily), petTouchPoseMirror, normalized);
         }
 
+        private bool CanHandlePetTouch()
+        {
+            return !focus.IsActive && !IsDocked && !dockLeaving && !drag.IsPressed &&
+                !PatrolInProgress && EffectiveRestPreview == null && previewAction == null && manualState == null;
+        }
+
         private bool CanAnimatePetTouch()
         {
-            return !ReduceMotionEnabled && !focus.IsActive && !IsDocked && !dockLeaving && !drag.IsPressed &&
-                !PatrolInProgress && EffectiveRestPreview == null && previewAction == null && manualState == null;
+            return !ReduceMotionEnabled && CanHandlePetTouch();
         }
 
         private bool TryPlayPetTouch()
         {
-            if (ReduceMotionEnabled || shownState != pressedPetState || pressedPetPart == PetTouchPart.Changing) return true;
+            if (shownState != pressedPetState || pressedPetPart == PetTouchPart.Changing) return true;
             if (pressedPetPart == PetTouchPart.General) return false;
-            if (!CanAnimatePetTouch() || wakeVisualHoldState != null || playback.VisualState != shownState) return true;
+            if (!CanHandlePetTouch() || wakeVisualHoldState != null || playback.VisualState != shownState) return true;
             long now = interactionClock.ElapsedMilliseconds;
-            if (pressedPetPart == PetTouchPart.Wing && shownState == "idle" && enhancedArt.Has("preen"))
+            TouchDecision decision = touchCombo.Register(pressedPetPart, shownState, now);
+            if (decision.Cue != RainbowCue.None) TriggerRainbowCue(decision.Cue, now);
+            if (ReduceMotionEnabled) return true;
+            restlessPegasus.Postpone(now);
+            if (decision.EnhancedAction != null && shownState == "idle" && enhancedArt.Has(decision.EnhancedAction))
+            {
+                personality.Postpone(now);
+                StartEnhancedAction(decision.EnhancedAction, false);
+            }
+            else if (decision.UseFeathers && shownState == "idle" && enhancedArt.Has("preen"))
                 BeginPetTouch(PetTouchReaction.Feathers, now);
-            else if (pressedPetPart == PetTouchPart.Head && shownState == "idle" && restArt.Has("awake-idle"))
+            else if (decision.UseReadingGaze && shownState == "working" && enhancedArt.Has("gaze-working"))
+                BeginPetTouch(PetTouchReaction.ReadingPeek, now);
+            else if (decision.UseBlink && shownState == "idle" && restArt.Has("awake-idle"))
                 BeginPetTouch(PetTouchReaction.AwakeBlink, now);
-            else if (pressedPetPart == PetTouchPart.Head && shownState == "working" && playback.VisualState == "working" && playback.CanStartQuietOverlay(now))
+            else if (decision.UseBlink && shownState == "working" && playback.VisualState == "working" && playback.CanStartQuietOverlay(now))
                 BeginPetTouch(PetTouchReaction.ReadingBlink, now);
             return true;
         }
@@ -199,6 +246,13 @@ namespace RainbowDashDesktop
                     family = "state:working";
                     mirror = reading.MirrorHorizontal;
                 }
+            }
+            else if (petTouchReaction == PetTouchReaction.ReadingPeek && age < 900)
+            {
+                int frame = age < 180 ? 1 : age < 720 ? 2 : 5;
+                source = enhancedArt.Get("gaze-working", frame);
+                family = "enhanced:gaze-working";
+                mirror = false;
             }
             else if (petTouchReaction == PetTouchReaction.Greeting)
             {

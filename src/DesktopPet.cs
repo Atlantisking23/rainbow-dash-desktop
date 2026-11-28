@@ -31,7 +31,7 @@ namespace RainbowDashDesktop
         {
             Mutex instance = null;
             EventWaitHandle restore = null;
-            bool special = args.Any(delegate(string value) { return value == "--smoke-test" || value == "--render-preview" || value == "--preview-rest"; });
+            bool special = args.Any(delegate(string value) { return value == "--smoke-test" || value == "--render-preview" || value == "--preview-rest" || value == "--preview-tank"; });
             try
             {
                 Directory.CreateDirectory(UserDirectory);
@@ -578,8 +578,14 @@ namespace RainbowDashDesktop
                     throw new ArgumentException("--rest-frame must be between 0 and 5.");
                 previewRestFrame = value;
             }
+            previewTank = args.Contains("--preview-tank");
+            if (previewTank)
+            {
+                if (previewRest == null && previewState == null) previewRest = "sleeping";
+                demo = true;
+            }
             settings = LoadSettings();
-            if (previewPath != null || smokeTest || previewRest != null) settings = new UiSettings();
+            if (previewPath != null || smokeTest || previewRest != null || previewTank) settings = new UiSettings();
             rest.Configure(settings.SleepDelayMinutes * 60000L, interactionClock.ElapsedMilliseconds);
 
             Title = "云宝 · Codex 桌宠";
@@ -708,6 +714,7 @@ namespace RainbowDashDesktop
             ToolTipService.SetShowDuration(quotaRing.Root, 20000);
             stage.Children.Add(quotaRing.Root);
             quotaRing.Update(new PetSnapshot(), demo, false);
+            InitializeRainbowEffects();
 
             edgeCanvas = new Canvas { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
             root.Children.Add(edgeCanvas);
@@ -776,6 +783,7 @@ namespace RainbowDashDesktop
             if (!smokeTest && previewPath == null) CreateTray();
             Poll();
             AdvanceAnimation();
+            AdvanceRainbowEffects(interactionClock.ElapsedMilliseconds);
             renderCadenceReady = true;
             UpdateRenderCadence();
             pollTimer.Start();
@@ -937,6 +945,7 @@ namespace RainbowDashDesktop
             enhancedAction.Cancel();
             statusText.Text = StateLabel(state);
             long now = interactionClock.ElapsedMilliseconds;
+            OnRainbowStateTransition(previousState, state, restart, now);
             // Task metadata updates immediately. Only its presentation waits for
             // waking; a newer poll replaces the pending target, never the wake clock.
             if (rest.Stage != RestStage.Awake || state == "idle" && wakeVisualHoldState != null && now < wakeVisualHoldUntil)
@@ -1061,6 +1070,8 @@ namespace RainbowDashDesktop
             rest.Advance(now);
             if (rest.Stage != lastRestStage)
             {
+                if (lastRestStage == RestStage.Sleeping && rest.Stage == RestStage.Waking && EffectiveRestPreview == null)
+                    TriggerRainbowCue(RainbowCue.WakeDefensive, now);
                 if (rest.Stage != RestStage.Awake)
                 {
                     CancelEnhancedAction(false); gaze.Reset(now); gazeFrame = -1;
@@ -1302,11 +1313,14 @@ namespace RainbowDashDesktop
         }
 
         private void PreviewRest(string kind)
+        { PreviewRest(kind, 8); }
+
+        private void PreviewRest(string kind, int durationSeconds)
         {
             NotifyRestInteraction(RestAttentionKind.Menu);
             manualState = null; manualInteraction = false;
             CancelEnhancedAction(false); gazeFrame = -1;
-            manualRestPreview = kind; manualRestUntil = DateTime.UtcNow.AddSeconds(8);
+            manualRestPreview = kind; manualRestUntil = DateTime.UtcNow.AddSeconds(Math.Max(1, durationSeconds));
             manualRestStartedAt = interactionClock.ElapsedMilliseconds;
             AdvanceAnimation(); AdvanceRestVisual(manualRestStartedAt); UpdateStatusText(lastSnapshot);
         }
@@ -1347,6 +1361,7 @@ namespace RainbowDashDesktop
                 AdvanceEdge();
                 AdvanceEnhanced();
                 AdvanceRestVisual(now);
+                AdvanceRainbowEffects(now);
                 // Hover feedback expires smoothly between the one-second metadata polls.
                 if (lastSnapshot != null) UpdateStatusText(lastSnapshot);
                 }
@@ -1403,12 +1418,14 @@ namespace RainbowDashDesktop
             if (!wasDragging)
             {
                 dragStartedMs = interactionClock.ElapsedMilliseconds;
+                sprintDynamics.BeginDrag(lastPointerPosition, dragStartedMs);
                 NotifyRestInteraction(RestAttentionKind.Drag);
                 // Dragging dismisses an old preview, and never creates a task override.
                 manualState = null; manualInteraction = false;
                 Poll();
             }
             Left = position.X; Top = position.Y;
+            OnSprintDragSample(lastPointerPosition, interactionClock.ElapsedMilliseconds);
             AdvanceAnimation(); UpdateStatusText(lastSnapshot);
             e.Handled = true;
         }
@@ -1468,6 +1485,7 @@ namespace RainbowDashDesktop
             if (petStage.IsMouseCaptured) petStage.ReleaseMouseCapture();
             if (wasDragging)
             {
+                sprintDynamics.EndDrag(interactionClock.ElapsedMilliseconds);
                 NotifyRestInteraction(RestAttentionKind.Drag);
                 bool docked = false;
                 if (!closing && allowClick && settings.EdgeDockingEnabled && edgeArt.Complete)
@@ -1703,7 +1721,7 @@ namespace RainbowDashDesktop
                 {
                     lastPointerPosition = screenPoint;
                     if (!DesktopInterop.IsLeftButtonDown()) FinishPointerGesture(true);
-                    else { Point moved = drag.Move(screenPoint, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance); Left = moved.X; Top = moved.Y; NotifyRestInteraction(RestAttentionKind.Drag); }
+                    else { Point moved = drag.Move(screenPoint, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance); Left = moved.X; Top = moved.Y; OnSprintDragSample(screenPoint, now); NotifyRestInteraction(RestAttentionKind.Drag); }
                 }
                 bool transparent = settings.TransparentClickThrough && !drag.IsPressed && !edgePressed && !MenuIsOpen() && !IsInteractiveAt(point);
                 DesktopInterop.SetClickThrough(new WindowInteropHelper(this).Handle, transparent);
@@ -1917,6 +1935,7 @@ namespace RainbowDashDesktop
             lowFrequency.Click += delegate { settings.PersonalityActions = lowFrequency.IsChecked; SaveSettings(); };
             personalityMenu.Items.Add(new Separator()); personalityMenu.Items.Add(lowFrequency); menu.Items.Add(personalityMenu);
             menu.Items.Add(BuildPatrolMenu());
+            menu.Items.Add(BuildRainbowPersonaMenu());
             AddPetControlMenuItems(menu);
             MenuItem sleepDelay = new MenuItem { Header = "多久后睡觉" };
             foreach (int item in new int[] { 3, 5, 10, 0 })
@@ -2135,6 +2154,7 @@ namespace RainbowDashDesktop
             }
             CancelPatrol(interactionClock.ElapsedMilliseconds, false);
             CancelPetTouch();
+            ClearRainbowOverlaysForDock(interactionClock.ElapsedMilliseconds);
             edgeHover.Reset();
             edgeCanvas.Visibility = Visibility.Visible;
             petStage.Children.Remove(quotaRing.Root);
@@ -2313,6 +2333,7 @@ namespace RainbowDashDesktop
             drag.Begin(press, new Point(Left - delta.X, Top - delta.Y), false);
             drag.Move(point, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance);
             dragStartedMs = interactionClock.ElapsedMilliseconds;
+            sprintDynamics.BeginDrag(point, dragStartedMs);
             manualState = null; manualInteraction = false;
             if (!petStage.CaptureMouse())
             {
