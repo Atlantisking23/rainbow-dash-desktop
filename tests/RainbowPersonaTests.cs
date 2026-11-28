@@ -1,0 +1,439 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using RainbowDashDesktop;
+
+internal static class RainbowPersonaTests
+{
+    private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static int checks;
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+        checks++;
+    }
+
+    private static object Field(object owner, string name)
+    { return owner.GetType().GetField(name, Hidden).GetValue(owner); }
+
+    private static object Call(object owner, string name, params object[] args)
+    { return owner.GetType().GetMethods(Hidden).First(m => m.Name == name && m.GetParameters().Length == args.Length).Invoke(owner, args); }
+
+    private static Point ToNormalized(double authoredX, double authoredY, AppearanceProfile profile, bool mirror)
+    {
+        double x = mirror ? 512.0 - authoredX : authoredX;
+        double y = authoredY;
+        x = x * profile.Scale + profile.AnchorX * (1.0 - profile.Scale) + profile.OffsetX;
+        y = y * profile.Scale + profile.AnchorY * (1.0 - profile.Scale) + profile.OffsetY;
+        const double pixelsPerSourceUnit = SpriteAppearance.CanvasHeight / 512.0;
+        const double sideMargin = (SpriteAppearance.CanvasWidth - SpriteAppearance.CanvasHeight) / 2.0;
+        return new Point((x * pixelsPerSourceUnit + sideMargin) / SpriteAppearance.CanvasWidth,
+            y * pixelsPerSourceUnit / SpriteAppearance.CanvasHeight);
+    }
+
+    private static void TestCatalogAndBubbles()
+    {
+        Check(RainbowLineCatalog.Get(RainbowCue.None) == null, "None cue has no line spec.");
+        foreach (RainbowCue cue in Enum.GetValues(typeof(RainbowCue)))
+        {
+            if (cue == RainbowCue.None) continue;
+            RainbowLineSpec spec = RainbowLineCatalog.Get(cue);
+            Check(spec != null && spec.Lines.Length > 0, "Catalog defines lines for " + cue);
+            Check(spec.DurationMs >= 2000 && spec.CooldownMs >= 2000 && spec.Priority >= 1,
+                "Catalog sets valid timing and priority for " + cue);
+            foreach (string line in spec.Lines)
+                Check(!String.IsNullOrWhiteSpace(line) && line.Length <= 26, "Voice line is concise for " + cue);
+        }
+
+        RainbowBubbleController bubble = new RainbowBubbleController();
+        Check(!bubble.Trigger(RainbowCue.WingBrag, 0, false), "Disabled bubble controller refuses triggers.");
+        Check(!bubble.Sample(0, true, false).Visible, "Idle startup has no active bubble.");
+
+        Check(bubble.Trigger(RainbowCue.FastSprint, 0, true), "First cue triggers immediately.");
+        string firstFast = bubble.Text;
+        RainbowBubbleFrame f0 = bubble.Sample(0, true, false);
+        RainbowBubbleFrame fMidIn = bubble.Sample(75, true, false);
+        RainbowBubbleFrame fHold = bubble.Sample(300, true, false);
+        Check(f0.Visible && f0.Text == firstFast && f0.Opacity >= 0 && f0.Opacity < 0.1, "Bubble starts fade-in at zero.");
+        Check(fMidIn.Visible && fMidIn.Opacity > 0.45 && fMidIn.Opacity < 0.55, "Bubble fades in linearly over 150ms.");
+        Check(fHold.Visible && Math.Abs(fHold.Opacity - 1.0) < 0.001, "Bubble reaches full opacity after fade-in.");
+
+        Check(!bubble.Trigger(RainbowCue.RestlessIdle, 400, true), "Lower-priority cue cannot preempt active bubble.");
+        Check(!bubble.Trigger(RainbowCue.PatrolShowoff, 500, true), "Equal-priority cue respects global cooldown.");
+        Check(bubble.Trigger(RainbowCue.SonicRainboom, 600, true), "Higher-priority cue preempts lower-priority active bubble.");
+        Check(bubble.ActiveCue == RainbowCue.SonicRainboom, "Active cue switches to higher-priority cue.");
+        Check(!bubble.Trigger(RainbowCue.ManeGuard, 2600, true), "Lower-priority cue still cannot preempt active high-priority bubble even after global cooldown.");
+
+        long rainboomEnd = bubble.ExpiresAtMs;
+        RainbowBubbleFrame fOut = bubble.Sample(rainboomEnd - 120, true, false);
+        Check(fOut.Visible && fOut.Opacity > 0.45 && fOut.Opacity < 0.55, "Bubble fades out over 240ms.");
+        Check(!bubble.Sample(rainboomEnd, true, false).Visible, "Bubble hides cleanly at expiration.");
+
+        Check(bubble.Trigger(RainbowCue.ManeGuard, 4000, true), "New cue triggers after expiration.");
+        Check(!bubble.Trigger(RainbowCue.ManeGuard, 6000, true), "Per-cue cooldown blocks repeating same cue too soon.");
+        Check(bubble.Trigger(RainbowCue.WingBrag, 5800, true), "Equal-priority distinct cue replaces active bubble once global cooldown passes.");
+        Check(!bubble.Sample(5850, false, false).Visible, "Ineligible state hides bubble immediately.");
+        RainbowBubbleFrame reduced = bubble.Sample(5800, true, true);
+        Check(reduced.Visible && Math.Abs(reduced.Opacity - 1.0) < 0.001, "Reduced motion snaps bubble opacity to 1 immediately.");
+
+        bubble.Clear();
+        Check(!bubble.Sample(5900, true, false).Visible, "Clear hides active bubble immediately.");
+
+        Check(bubble.Trigger(RainbowCue.FastSprint, 9000, true), "Cue triggers again after cue cooldown expires.");
+        Check(bubble.Text != firstFast, "Multi-line cue rotates to a fresh line instead of repeating immediately.");
+    }
+
+    private static void TestSprintDynamics()
+    {
+        SprintDynamicsController sprint = new SprintDynamicsController();
+        Check(!sprint.Sample(0, true, false).Active, "Sprint dynamics start inactive.");
+
+        sprint.BeginDrag(new Point(0, 0), 100);
+        bool slowBoom = false;
+        for (int i = 1; i <= 10; i++)
+            slowBoom |= sprint.SampleDrag(new Point(i * 20, 0), 100 + i * 100, true);
+        SprintFrame slowFrame = sprint.Sample(1100, true, false);
+        Check(!slowBoom && slowFrame.ContrailIntensity == 0 && slowFrame.RainboomProgress < 0,
+            "Slow drag produces neither contrail nor Sonic Rainboom.");
+        sprint.EndDrag(1100);
+
+        sprint.BeginDrag(new Point(0, 100), 2000);
+        bool fired = false;
+        long firedAt = -1;
+        for (int i = 1; i <= 6; i++)
+        {
+            long t = 2000 + i * 80;
+            bool stepFired = sprint.SampleDrag(new Point(i * 80, 100 - i * 20), t, true);
+            if (stepFired && !fired) { fired = true; firedAt = t; }
+        }
+        SprintFrame fastFrame = sprint.Sample(2480, true, false);
+        Check(fastFrame.Active && fastFrame.SpeedDipPerSec >= 500, "Fast drag registers high speed.");
+        Check(fastFrame.ContrailIntensity > 0.3 && fastFrame.Trail.Length > 0, "Fast drag produces rainbow contrail trail.");
+        Check(fastFrame.Trail[0].OffsetX < 0, "Rightward drag leaves trail nodes behind to the left.");
+        double oldestLen = Math.Sqrt(fastFrame.Trail[0].OffsetX * fastFrame.Trail[0].OffsetX + fastFrame.Trail[0].OffsetY * fastFrame.Trail[0].OffsetY);
+        Check(oldestLen <= SprintDynamicsController.MaxTrailLengthDip + 0.5 &&
+            Math.Abs(fastFrame.Trail[0].OffsetY / fastFrame.Trail[0].OffsetX + 0.25) < 0.05,
+            "Long diagonal drag scales contrail radially without bending into a vertical elbow.");
+        Check(fastFrame.BankAngleDeg < 0 && fastFrame.BankAngleDeg >= -7.0, "Up-right drag pitches nose up within +/-7 degrees.");
+        Check(fired && firedAt >= 2000 && fastFrame.RainboomProgress >= 0 && fastFrame.RainboomProgress < 1,
+            "Sustained high-speed sweep fires a Sonic Rainboom.");
+
+        bool secondFired = false;
+        for (int i = 7; i <= 14; i++)
+            secondFired |= sprint.SampleDrag(new Point(i * 80, 100), 2000 + i * 80, true);
+        Check(!secondFired, "Drag Sonic Rainboom respects its 4-second cooldown.");
+
+        long releaseTime = 3200;
+        sprint.EndDrag(releaseTime);
+        SprintFrame midDecay = sprint.Sample(releaseTime + 160, true, false);
+        SprintFrame endDecay = sprint.Sample(releaseTime + 340, true, false);
+        Check(midDecay.ContrailIntensity > 0 && midDecay.ContrailIntensity < fastFrame.ContrailIntensity,
+            "Contrail decays smoothly over 320ms after release.");
+        Check(endDecay.ContrailIntensity == 0 && Math.Abs(endDecay.BankAngleDeg) < 0.01 && endDecay.Trail.Length == 0,
+            "Contrail and banking settle completely after decay window.");
+
+        sprint.TriggerRainboom(10000);
+        SprintFrame boomMid = sprint.Sample(10280, true, false);
+        Check(boomMid.Active && boomMid.RainboomProgress > 0.45 && boomMid.RainboomProgress < 0.55,
+            "Direct rainboom advances progress smoothly over 560ms.");
+        SprintFrame disabled = sprint.Sample(10280, false, false);
+        SprintFrame reduced = sprint.Sample(10280, true, true);
+        Check(!disabled.Active && disabled.RainboomProgress < 0 && !reduced.Active && reduced.RainboomProgress < 0,
+            "Disabled speed effects or reduced motion suppress sprint visuals cleanly.");
+        Check(sprint.Sample(10560, true, false).RainboomProgress < 0, "Rainboom finishes after 560ms.");
+
+        sprint.TriggerRainboom(12000);
+        Check(sprint.Sample(12050, true, false).RainboomProgress < 0, "Direct rainboom respects 2500ms cooldown.");
+        sprint.TriggerRainboom(12500);
+        Check(sprint.Sample(12550, true, false).RainboomProgress >= 0, "Direct rainboom re-arms after 2500ms cooldown.");
+
+        sprint.SamplePatrol(new Point(200, 100), 20000, false, true);
+        sprint.SamplePatrol(new Point(170, 100), 20040, false, true);
+        SprintFrame patrolFrame = sprint.Sample(20040, true, false);
+        Check(patrolFrame.Active && patrolFrame.ContrailIntensity > 0.5 && sprint.CurrentContrailIntensity > 0.5 && patrolFrame.Trail.Length > 0,
+            "Fast patrol swoop drives visible rainbow contrail.");
+        sprint.EndPatrol(20040);
+        Check(!sprint.Sample(20400, true, false).Active, "Patrol contrail decays cleanly after landing.");
+    }
+
+    private static void TestTouchComboAndRegions()
+    {
+        TouchComboTracker tracker = new TouchComboTracker();
+
+        TouchDecision h1 = tracker.Register(PetTouchPart.Head, "idle", 1000);
+        Check(h1.UseBlink && h1.Cue == RainbowCue.None && h1.ComboCount == 1, "First idle head tap uses gentle blink.");
+        TouchDecision h2 = tracker.Register(PetTouchPart.Head, "idle", 2200);
+        Check(h2.EnhancedAction == "hair" && h2.Cue == RainbowCue.ManeGuard && h2.ComboCount == 2,
+            "Rapid second idle head tap triggers hair flick and ManeGuard cue.");
+        TouchDecision h3 = tracker.Register(PetTouchPart.Head, "idle", 2500);
+        Check(h3.UseBlink && h3.Cue == RainbowCue.None && h3.ComboCount == 1,
+            "Third head tap cycles cleanly back to tap one.");
+
+        TouchDecision slowH2 = tracker.Register(PetTouchPart.Head, "idle", 5000);
+        Check(slowH2.UseBlink && slowH2.ComboCount == 1, "Tap outside 2400ms combo window starts fresh.");
+
+        TouchDecision wing = tracker.Register(PetTouchPart.Wing, "idle", 6000);
+        Check(wing.UseFeathers && wing.Cue == RainbowCue.WingBrag, "Idle wing tap triggers feathers and WingBrag.");
+
+        TouchDecision flank = tracker.Register(PetTouchPart.Flank, "idle", 7000);
+        Check(flank.EnhancedAction == "proud" && flank.Cue == RainbowCue.TailStartle, "Idle flank tap triggers proud and TailStartle.");
+
+        TouchDecision tail = tracker.Register(PetTouchPart.Tail, "idle", 8000);
+        Check(tail.EnhancedAction == "proud" && tail.Cue == RainbowCue.TailStartle, "Idle tail tap triggers proud and TailStartle.");
+
+        TouchDecision b1 = tracker.Register(PetTouchPart.Book, "working", 9000);
+        Check(b1.UseBlink && b1.Cue == RainbowCue.SecretEgghead, "First working book tap triggers SecretEgghead.");
+        TouchDecision b2 = tracker.Register(PetTouchPart.Book, "working", 10200);
+        Check(b2.UseReadingGaze && b2.Cue == RainbowCue.EggheadCaught, "Second working book tap catches Rainbow Dash reading.");
+        TouchDecision b3 = tracker.Register(PetTouchPart.Book, "working", 10500);
+        Check(b3.UseBlink && b3.Cue == RainbowCue.SecretEgghead, "Third working book tap resets cycle cleanly.");
+
+        TouchDecision wh1 = tracker.Register(PetTouchPart.Head, "working", 12000);
+        Check(wh1.UseBlink && wh1.Cue == RainbowCue.None, "First working head tap keeps quiet reading blink.");
+        TouchDecision wh2 = tracker.Register(PetTouchPart.Head, "working", 13000);
+        Check(wh2.UseReadingGaze && wh2.Cue == RainbowCue.EggheadCaught, "Rapid second working head tap triggers EggheadCaught.");
+
+        TouchDecision other = tracker.Register(PetTouchPart.General, "completed", 14000);
+        Check(other.Cue == RainbowCue.None && !other.UseBlink && !other.UseFeathers && !other.UseReadingGaze && other.EnhancedAction == null,
+            "Unmapped touch falls back cleanly.");
+
+        tracker.Reset();
+        TouchDecision afterReset = tracker.Register(PetTouchPart.Head, "idle", 14100);
+        Check(afterReset.ComboCount == 1 && afterReset.UseBlink, "Reset clears previous touch combo.");
+
+        AppearanceProfile identity = new AppearanceProfile();
+        Check(PetTouchRegions.Classify("rest:awake-idle", identity, true, ToNormalized(275, 320, identity, true)) == PetTouchPart.Wing,
+            "Standing wing polygon stays prioritized over flank.");
+        Check(PetTouchRegions.Classify("rest:awake-idle", identity, true, ToNormalized(236, 322, identity, true)) == PetTouchPart.Flank,
+            "Standing cutie-mark flank classifies as Flank.");
+        Check(PetTouchRegions.Classify("rest:awake-idle", identity, true, ToNormalized(165, 340, identity, true)) == PetTouchPart.Tail,
+            "Standing rainbow tail classifies as Tail.");
+        Check(PetTouchRegions.Classify("enhanced:gaze-idle", identity, false, ToNormalized(235, 330, identity, false)) == PetTouchPart.Wing,
+            "Gaze idle wing remains Wing.");
+        Check(PetTouchRegions.Classify("enhanced:gaze-idle", identity, false, ToNormalized(272, 336, identity, false)) == PetTouchPart.Flank,
+            "Gaze idle cutie mark classifies as Flank.");
+        Check(PetTouchRegions.Classify("enhanced:gaze-idle", identity, false, ToNormalized(350, 355, identity, false)) == PetTouchPart.Tail,
+            "Gaze idle rainbow tail classifies as Tail.");
+        Check(PetTouchRegions.Classify("state:working", identity, true, ToNormalized(272, 360, identity, true)) == PetTouchPart.Book,
+            "Working book region classifies as Book.");
+        Check(PetTouchRegions.Classify("state:working", identity, true, ToNormalized(190, 220, identity, true)) == PetTouchPart.Head,
+            "Working head remains Head without book overlap.");
+        Check(PetTouchRegions.Classify("enhanced:gaze-working", identity, false, ToNormalized(235, 360, identity, false)) == PetTouchPart.Book,
+            "Pre-mirrored gaze-working book classifies as Book.");
+        Check(PetTouchRegions.Classify("enhanced:gaze-working", identity, false, ToNormalized(300, 220, identity, false)) == PetTouchPart.Head,
+            "Pre-mirrored gaze-working head remains Head.");
+    }
+
+    private static void TestRestlessPegasus()
+    {
+        RestlessPegasusController restless = new RestlessPegasusController(42);
+        RainbowCue cue;
+
+        AttitudePose p0 = restless.Sample(true, "idle", 0, false, out cue);
+        Check(!p0.Active && cue == RainbowCue.None, "Startup idle is completely still.");
+        AttitudePose pBefore = restless.Sample(true, "idle", 49999, false, out cue);
+        Check(!pBefore.Active && cue == RainbowCue.None, "No restless hop before 50 seconds of continuous idle.");
+
+        AttitudePose pStart = restless.Sample(true, "idle", 50000, false, out cue);
+        Check(pStart.Active && cue == RainbowCue.RestlessIdle, "Restless hop starts at 50s and emits RestlessIdle once.");
+        AttitudePose pPeak1 = restless.Sample(true, "idle", 50200, false, out cue);
+        Check(pPeak1.Active && pPeak1.OffsetY <= -10.5 && pPeak1.OffsetY >= -11.5 && cue == RainbowCue.None,
+            "First bounce reaches roughly -11 DIP without repeating cue.");
+        AttitudePose pPeak2 = restless.Sample(true, "idle", 50560, false, out cue);
+        Check(pPeak2.Active && pPeak2.OffsetY <= -6.5 && pPeak2.OffsetY >= -7.5 && pPeak2.AngleDeg > 0,
+            "Second bounce reaches roughly -7 DIP with subtle counter-tilt.");
+        AttitudePose pDone = restless.Sample(true, "idle", 50720, false, out cue);
+        Check(!pDone.Active && pDone.OffsetY == 0, "Double-hop finishes cleanly at 720ms.");
+
+        Check(!restless.Sample(true, "idle", 114999, false, out cue).Active, "Cooldown blocks second hop before 65 seconds.");
+        AttitudePose pSecond = restless.Sample(true, "idle", 155001, false, out cue);
+        Check(pSecond.Active && cue == RainbowCue.RestlessIdle, "Second restless hop eventually fires after cooldown.");
+
+        restless.Sample(false, "idle", 260000, false, out cue);
+        restless.Sample(true, "idle", 261000, false, out cue);
+        Check(!restless.Sample(true, "idle", 310999, false, out cue).Active, "Discontinuity resets the 50s continuous idle timer.");
+
+        restless.ObserveState("interrupted", 320000);
+        AttitudePose bristle = restless.Sample(false, "interrupted", 320040, false, out cue);
+        Check(bristle.Active && Math.Abs(bristle.OffsetX) > 1.0 && cue == RainbowCue.DefiantRetry,
+            "Interrupted state triggers defiant horizontal bristle and DefiantRetry cue.");
+        restless.ObserveState("interrupted", 320100);
+        restless.Sample(false, "interrupted", 320100, false, out cue);
+        Check(cue == RainbowCue.None, "Repeated polls of interrupted state do not re-emit DefiantRetry.");
+        Check(!restless.Sample(false, "interrupted", 320360, false, out cue).Active, "Defiant bristle completes cleanly at 360ms.");
+
+        restless.ObserveState("waiting", 330000);
+        AttitudePose waitStart = restless.Sample(false, "waiting", 330000, false, out cue);
+        Check(!waitStart.Active && cue == RainbowCue.WaitingImpatient, "Waiting emits WaitingImpatient on entry.");
+        AttitudePose waitTap = restless.Sample(false, "waiting", 334910, false, out cue);
+        Check(waitTap.Active && waitTap.OffsetY <= -3.0 && cue == RainbowCue.None, "Waiting pulses periodic hoof-tap every 4800ms.");
+        Check(!restless.Sample(false, "waiting", 335020, false, out cue).Active, "Hoof-tap ends cleanly after 220ms.");
+
+        restless.ObserveState("error", 340000);
+        AttitudePose reduced = restless.Sample(false, "error", 340040, true, out cue);
+        Check(!reduced.Active && reduced.OffsetX == 0 && reduced.OffsetY == 0 && reduced.AngleDeg == 0,
+            "Reduced motion returns zeroed inactive attitude pose.");
+    }
+
+    private static void TestNapEasterEggAndPatrol()
+    {
+        NapEasterEggController tank = new NapEasterEggController();
+        Check(!tank.Sample(false, 0, false, false).Visible, "Tank is hidden while awake.");
+        Check(!tank.Sample(true, 1000, false, false).Visible, "Tank does not appear at start of sleep.");
+        Check(!tank.Sample(true, 1000 + NapEasterEggController.DefaultTankDelayMs - 1, false, false).Visible,
+            "Tank waits the full 15 minutes of continuous sleep.");
+
+        long appearAt = 1000 + NapEasterEggController.DefaultTankDelayMs;
+        TankFrame first = tank.Sample(true, appearAt, false, false);
+        Check(first.Visible && first.EmittedCue == RainbowCue.TankNap && first.Opacity < 0.05,
+            "Tank appears naturally at 15 minutes, starts fade-in, and emits TankNap once.");
+        TankFrame midFade = tank.Sample(true, appearAt + 300, false, false);
+        Check(midFade.Visible && midFade.EmittedCue == RainbowCue.None && midFade.Opacity > 0.45 && midFade.Opacity < 0.55,
+            "Tank fades in smoothly over 600ms without repeating TankNap.");
+        TankFrame steady = tank.Sample(true, appearAt + 700, false, false);
+        Check(steady.Visible && Math.Abs(steady.Opacity - 1.0) < 0.001 && Math.Abs(steady.BobY) <= 2.51 && steady.PropellerAngle > 0,
+            "Tank bobs gently within +/-2.5 DIP and rotates propeller.");
+
+        TankFrame reduced = tank.Sample(true, appearAt + 800, false, true);
+        Check(reduced.Visible && Math.Abs(reduced.Opacity - 1.0) < 0.001 && reduced.BobY == 0 && reduced.PropellerAngle == 0,
+            "Reduced motion renders Tank static without bobbing or propeller spin.");
+
+        TankFrame woke = tank.Sample(false, appearAt + 1000, false, false);
+        Check(!woke.Visible && woke.EmittedCue == RainbowCue.None, "Tank disappears immediately on wake.");
+        Check(!tank.Sample(true, appearAt + 2000, false, false).Visible, "Re-entering sleep requires a fresh 15-minute duration.");
+
+        TankFrame preview = tank.Sample(false, appearAt + 3000, true, false);
+        Check(preview.Visible && Math.Abs(preview.Opacity - 1.0) < 0.001 && preview.EmittedCue == RainbowCue.None,
+            "Force preview displays Tank immediately at full opacity.");
+        TankFrame previewEnd = tank.Sample(false, appearAt + 3500, false, false);
+        Check(!previewEnd.Visible, "Ending force preview hides Tank immediately.");
+
+        Rect work = new Rect(0, 0, 1920, 1040);
+        Rect win = new Rect(500, 400, 304, 242);
+        PetPatrolRoute normalRoute = PetPatrolRoute.Plan(win, work, 1000);
+        PetPatrolRoute swoopRoute = PetPatrolRoute.Plan(win, work, 1000, true);
+        Check(normalRoute != null && !normalRoute.FastSwoop && normalRoute.EffectiveDurationMs == PetPatrolRoute.DurationMs,
+            "Three-argument patrol planning stays backward-compatible.");
+        Check(swoopRoute != null && swoopRoute.FastSwoop && swoopRoute.EffectiveDurationMs == PetPatrolRoute.FastSwoopDurationMs,
+            "Fast swoop patrol uses shorter duration.");
+        Check(swoopRoute.VerticalOffset(1000 + PetPatrolRoute.TakeoffLeadMs + (PetPatrolRoute.FastSwoopDurationMs - PetPatrolRoute.TakeoffLeadMs) / 2) <
+            normalRoute.VerticalOffset(1000 + PetPatrolRoute.TakeoffLeadMs + (PetPatrolRoute.DurationMs - PetPatrolRoute.TakeoffLeadMs) / 2),
+            "Fast swoop reaches a higher arc than normal patrol.");
+
+        JavaScriptSerializer serializer = new JavaScriptSerializer();
+        UiSettings legacy = serializer.Deserialize<UiSettings>("{\"QuotaCollapsed\":true}");
+        Check(legacy.CharacterLines && legacy.SpeedEffects && legacy.QuotaCollapsed,
+            "Legacy settings JSON defaults CharacterLines and SpeedEffects to true.");
+    }
+
+    private static int TestUiIntegration(string assetsDir)
+    {
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        string settingsPath = Path.Combine(App.UserDirectory, "settings.json");
+        string settingsBefore = File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null;
+        App app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        int result = 1;
+        PetWindow window = new PetWindow(new string[] { "--demo", "--smoke-test", "--preview-state", "idle", "--assets-dir", assetsDir }, null);
+        window.Loaded += delegate
+        {
+            try
+            {
+                window.UpdateLayout();
+                Border bubble = (Border)Field(window, "speechBubble");
+                Canvas contrail = (Canvas)Field(window, "contrailCanvas");
+                Canvas burst = (Canvas)Field(window, "burstCanvas");
+                Canvas tank = (Canvas)Field(window, "tankGroup");
+                Check(!bubble.IsHitTestVisible && !contrail.IsHitTestVisible && !burst.IsHitTestVisible && !tank.IsHitTestVisible,
+                    "All Rainbow Dash persona overlays are non-hittestable.");
+                Check(bubble.Visibility == Visibility.Collapsed && contrail.Visibility == Visibility.Collapsed &&
+                    burst.Visibility == Visibility.Collapsed && tank.Visibility == Visibility.Collapsed,
+                    "Startup idle keeps all persona overlays collapsed.");
+                Check(!(bool)Call(window, "HasActiveRainbowEffects"), "Startup idle reports no active rainbow animation cadence.");
+                Check(!(bool)Call(window, "IsInteractiveAt", new Point(1, 1)), "Transparent window corner remains click-through.");
+                Check(Math.Abs(window.Width - 304) < 0.5, "Window width stays unchanged at 304.");
+
+                ContextMenu menu = ((FrameworkElement)Field(window, "root")).ContextMenu;
+                MenuItem personaMenu = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "云宝的个性表现");
+                string[] subHeaders = personaMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
+                Check(subHeaders.Contains("云宝台词气泡") && subHeaders.Contains("彩虹尾迹与音速彩虹") &&
+                    subHeaders.Contains("测试音速彩虹特效") && subHeaders.Contains("看看睡觉彩蛋（坦克）"),
+                    "Context menu exposes the Rainbow Dash persona submenu and all four controls.");
+
+                Call(window, "ApplyState", "working", true);
+                Call(window, "ApplyState", "completed", false);
+                Check(((RainbowBubbleController)Field(window, "rainbowBubble")).ActiveCue == RainbowCue.QuickVictory,
+                    "Quick working-to-completed transition triggers QuickVictory voice line.");
+
+                Call(window, "TriggerManualRainboomPreview");
+                Check(contrail.Visibility == Visibility.Visible && bubble.Visibility == Visibility.Visible,
+                    "Manual Sonic Rainboom preview shows expanding burst ring behind sprite and speech bubble.");
+                Check(((RainbowBubbleController)Field(window, "rainbowBubble")).ActiveCue == RainbowCue.SonicRainboom,
+                    "Higher-priority SonicRainboom preempts active QuickVictory bubble in UI.");
+                Check((bool)Call(window, "HasActiveRainbowEffects"), "Active rainboom upgrades render cadence.");
+                Check(!(bool)Call(window, "IsInteractiveAt", new Point(1, 1)), "Overlays never steal transparent click-through.");
+
+                UiSettings uiSettings = (UiSettings)Field(window, "settings");
+                RainbowBubbleController bubbleCtrl = (RainbowBubbleController)Field(window, "rainbowBubble");
+                bubbleCtrl.Clear();
+                uiSettings.SpeedEffects = false;
+                SprintDynamicsController sprintCtrl = (SprintDynamicsController)Field(window, "sprintDynamics");
+                sprintCtrl.BeginDrag(new Point(0, 100), 50000);
+                for (int i = 1; i <= 6; i++)
+                    Call(window, "OnSprintDragSample", new Point(i * 90, 100), 50000L + i * 70L);
+                Check(bubbleCtrl.ActiveCue == RainbowCue.None,
+                    "Disabled speed effects prevent fast-drag sprint and Sonic Rainboom cues.");
+                sprintCtrl.EndDrag(50500);
+                uiSettings.SpeedEffects = true;
+
+                PetWindow tankWindow = new PetWindow(new string[] { "--preview-tank", "--assets-dir", assetsDir }, null);
+                tankWindow.Show();
+                tankWindow.UpdateLayout();
+                Call(tankWindow, "AdvanceRainbowEffects", 1000L);
+                Check(((Canvas)Field(tankWindow, "burstCanvas")).Visibility == Visibility.Visible &&
+                    ((Canvas)Field(tankWindow, "tankGroup")).Visibility == Visibility.Visible,
+                    "--preview-tank displays the hovering Tank easter egg.");
+                tankWindow.Close();
+
+                Check((File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null) == settingsBefore,
+                    "RainbowPersona UI tests leave user settings unchanged.");
+                Console.WriteLine("PASS RainbowPersonaTests " + checks + " checks");
+                result = 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine("FAIL UI " + error + "\n" + (error.InnerException == null ? "" : error.InnerException.ToString()));
+            }
+            finally { window.Close(); app.Shutdown(result); }
+        };
+        app.Run(window);
+        return result;
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            TestCatalogAndBubbles();
+            TestSprintDynamics();
+            TestTouchComboAndRegions();
+            TestRestlessPegasus();
+            TestNapEasterEggAndPatrol();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("FAIL " + ex);
+            return 1;
+        }
+        if (args.Length >= 1) return TestUiIntegration(args[0]);
+        Console.WriteLine("PASS RainbowPersonaTests " + checks + " checks");
+        return 0;
+    }
+}
