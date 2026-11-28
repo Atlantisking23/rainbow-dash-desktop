@@ -562,6 +562,119 @@ namespace RainbowDashDesktop
         }
     }
 
+    internal sealed class SideRainboomFrame
+    {
+        public bool Visible;
+        public bool FacesRight;
+        public double CenterX;
+        public double CenterY;
+        public double OuterRadiusY;
+        public double OuterRadiusX;
+        public double RingSpacingY;
+        public double RingSpacingX;
+        public double TiltAngleDeg;
+        public double RingOpacity;
+        public double CoreOpacity;
+        public double ConeOpacity;
+        public double ConeApexX;
+        public double ConeApexY;
+        public double ConeBaseHalfHeight;
+        public double StreakLength;
+        public double StreakOpacity;
+        public bool FrontArcIsTrailingSide;
+    }
+
+    internal static class SideRainboomGeometry
+    {
+        public const double ForeshorteningRatio = 0.34;
+        public const double RingSpacingDip = 4.6;
+        public const double MaxTiltAngleDeg = 16.0;
+
+        public static SideRainboomFrame Compute(double progress, bool facesRight, double liftY, double bankAngleDeg)
+        {
+            if (Double.IsNaN(progress) || Double.IsInfinity(progress) || progress < 0.0 || progress >= 1.0)
+            {
+                return new SideRainboomFrame
+                {
+                    Visible = false,
+                    FacesRight = facesRight,
+                    FrontArcIsTrailingSide = true
+                };
+            }
+
+            double inv = 1.0 - progress;
+            double ease = 1.0 - inv * inv * inv;
+            double startX = facesRight ? 152.0 : 128.0;
+            double backwardDir = facesRight ? -1.0 : 1.0;
+            double centerX = startX + backwardDir * 26.0 * ease;
+            double centerY = 114.0 + liftY;
+
+            double outerRadiusY = 16.0 + ease * 80.0;
+            double outerRadiusX = outerRadiusY * ForeshorteningRatio;
+            double ringSpacingY = RingSpacingDip;
+            double ringSpacingX = ringSpacingY * ForeshorteningRatio;
+
+            double safeBank = Double.IsNaN(bankAngleDeg) || Double.IsInfinity(bankAngleDeg) ? 0.0 : bankAngleDeg;
+            double tiltAngleDeg = Clamp((facesRight ? -9.0 : 9.0) + safeBank * 0.55, -MaxTiltAngleDeg, MaxTiltAngleDeg);
+
+            double ringOpacity = progress < 0.12
+                ? 0.20 + 0.80 * (progress / 0.12)
+                : progress < 0.52
+                    ? 1.0
+                    : Math.Max(0.0, (1.0 - progress) / 0.48);
+
+            double coreOpacity = progress < 0.08
+                ? 0.35 + 0.60 * (progress / 0.08)
+                : progress < 0.38
+                    ? 0.95
+                    : Math.Max(0.0, 0.95 * (1.0 - (progress - 0.38) / 0.44));
+
+            double coneOpacity = progress < 0.10
+                ? 0.25 + 0.65 * (progress / 0.10)
+                : progress < 0.55
+                    ? 0.90 * (1.0 - (progress - 0.10) / 0.45)
+                    : 0.0;
+
+            double coneApexX = facesRight ? centerX + 54.0 : centerX - 54.0;
+            double coneApexY = centerY;
+            double coneBaseHalfHeight = Math.Min(outerRadiusY * 0.88, 18.0 + ease * 58.0);
+
+            double streakLength = 14.0 + ease * 46.0;
+            double streakOpacity = progress < 0.14
+                ? 0.15 + 0.75 * (progress / 0.14)
+                : progress < 0.48
+                    ? 0.90
+                    : Math.Max(0.0, 0.90 * (1.0 - (progress - 0.48) / 0.44));
+
+            return new SideRainboomFrame
+            {
+                Visible = true,
+                FacesRight = facesRight,
+                CenterX = centerX,
+                CenterY = centerY,
+                OuterRadiusY = outerRadiusY,
+                OuterRadiusX = outerRadiusX,
+                RingSpacingY = ringSpacingY,
+                RingSpacingX = ringSpacingX,
+                TiltAngleDeg = tiltAngleDeg,
+                RingOpacity = ringOpacity,
+                CoreOpacity = coreOpacity,
+                ConeOpacity = coneOpacity,
+                ConeApexX = coneApexX,
+                ConeApexY = coneApexY,
+                ConeBaseHalfHeight = coneBaseHalfHeight,
+                StreakLength = streakLength,
+                StreakOpacity = streakOpacity,
+                FrontArcIsTrailingSide = true
+            };
+        }
+
+        private static double Clamp(double value, double min, double max)
+        {
+            return Math.Max(min, Math.Min(max, value));
+        }
+    }
+
     internal sealed class TouchDecision
     {
         public PetTouchPart Part;

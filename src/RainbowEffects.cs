@@ -24,14 +24,28 @@ namespace RainbowDashDesktop
         private readonly NapEasterEggController napEasterEgg = new NapEasterEggController();
         private readonly TranslateTransform attitudeTranslate = new TranslateTransform();
         private readonly RotateTransform sprintRotate = new RotateTransform();
+        private readonly RotateTransform rainboomBackRotate = new RotateTransform();
+        private readonly RotateTransform rainboomFrontRotate = new RotateTransform();
 
         private Canvas contrailCanvas;
         private Canvas burstCanvas;
         private Polyline[] contrailBands;
         private Brush[] contrailBrushesLeft;
         private Brush[] contrailBrushesRight;
-        private Ellipse[] rainboomRings;
-        private Ellipse rainboomCoreRing;
+        private Canvas rainboomBackGroup;
+        private Canvas rainboomFrontGroup;
+        private Path rainboomCone;
+        private PathFigure rainboomConeFigure;
+        private QuadraticBezierSegment rainboomConeTopCurve;
+        private ArcSegment rainboomConeBaseArc;
+        private QuadraticBezierSegment rainboomConeBottomCurve;
+        private Brush rainboomConeBrushLeft;
+        private Brush rainboomConeBrushRight;
+        private Line[] rainboomStreaks;
+        private Path[] rainboomBackArcs;
+        private Path rainboomCoreBackArc;
+        private Path[] rainboomFrontArcs;
+        private Path rainboomCoreFrontArc;
         private Canvas tankGroup;
         private TranslateTransform tankBob;
         private ScaleTransform tankPropellerScale;
@@ -82,29 +96,92 @@ namespace RainbowDashDesktop
                 contrailCanvas.Children.Add(band);
             }
 
-            rainboomRings = new Ellipse[RainbowPalette.Length];
+            rainboomStreaks = new Line[RainbowPalette.Length];
             for (int i = 0; i < RainbowPalette.Length; i++)
             {
-                Ellipse ring = new Ellipse
+                Line streak = new Line
                 {
-                    Stroke = Brush(RainbowPalette[i]),
-                    StrokeThickness = 2.6,
-                    Fill = Brushes.Transparent,
+                    Stroke = contrailBrushesLeft[i],
+                    StrokeThickness = 2.4,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
                     IsHitTestVisible = false,
                     Visibility = Visibility.Collapsed
                 };
-                rainboomRings[i] = ring;
-                contrailCanvas.Children.Add(ring);
+                rainboomStreaks[i] = streak;
+                contrailCanvas.Children.Add(streak);
             }
-            rainboomCoreRing = new Ellipse
+
+            rainboomConeBrushLeft = BuildRainboomConeBrush(false);
+            rainboomConeBrushRight = BuildRainboomConeBrush(true);
+            rainboomConeTopCurve = new QuadraticBezierSegment(new Point(0, 0), new Point(0, -1), true);
+            rainboomConeBaseArc = new ArcSegment
             {
-                Stroke = Brush("#D8ECFAFF"),
-                StrokeThickness = 2.2,
-                Fill = Brushes.Transparent,
+                Point = new Point(0, 1),
+                Size = new Size(1, 1),
+                IsLargeArc = false,
+                RotationAngle = 0,
+                SweepDirection = SweepDirection.Clockwise
+            };
+            rainboomConeBottomCurve = new QuadraticBezierSegment(new Point(0, 0), new Point(-1, 0), true);
+            rainboomConeFigure = new PathFigure
+            {
+                StartPoint = new Point(-1, 0),
+                IsClosed = true,
+                IsFilled = true
+            };
+            rainboomConeFigure.Segments.Add(rainboomConeTopCurve);
+            rainboomConeFigure.Segments.Add(rainboomConeBaseArc);
+            rainboomConeFigure.Segments.Add(rainboomConeBottomCurve);
+            PathGeometry coneGeometry = new PathGeometry();
+            coneGeometry.Figures.Add(rainboomConeFigure);
+            rainboomCone = new Path
+            {
+                Data = coneGeometry,
+                Fill = rainboomConeBrushLeft,
+                Stroke = rainboomConeBrushLeft,
+                StrokeThickness = 1.2,
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed
             };
-            contrailCanvas.Children.Add(rainboomCoreRing);
+
+            rainboomBackGroup = new Canvas
+            {
+                Width = BaseWidth - 24,
+                Height = StageHeight,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                RenderTransform = rainboomBackRotate
+            };
+            rainboomBackGroup.Children.Add(rainboomCone);
+
+            rainboomFrontGroup = new Canvas
+            {
+                Width = BaseWidth - 24,
+                Height = StageHeight,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                RenderTransform = rainboomFrontRotate
+            };
+
+            rainboomBackArcs = new Path[RainbowPalette.Length];
+            rainboomFrontArcs = new Path[RainbowPalette.Length];
+            for (int i = 0; i < RainbowPalette.Length; i++)
+            {
+                Brush ringBrush = Brush(RainbowPalette[i]);
+                Path backArc = CreateRainboomArcPath(ringBrush);
+                Path frontArc = CreateRainboomArcPath(ringBrush);
+                rainboomBackArcs[i] = backArc;
+                rainboomFrontArcs[i] = frontArc;
+                rainboomBackGroup.Children.Add(backArc);
+                rainboomFrontGroup.Children.Add(frontArc);
+            }
+            Brush coreBrush = Brush("#E6F2FDFF");
+            rainboomCoreBackArc = CreateRainboomArcPath(coreBrush);
+            rainboomCoreFrontArc = CreateRainboomArcPath(coreBrush);
+            rainboomBackGroup.Children.Add(rainboomCoreBackArc);
+            rainboomFrontGroup.Children.Add(rainboomCoreFrontArc);
+            contrailCanvas.Children.Add(rainboomBackGroup);
 
             burstCanvas = new Canvas
             {
@@ -113,6 +190,7 @@ namespace RainbowDashDesktop
                 IsHitTestVisible = false,
                 Visibility = Visibility.Collapsed
             };
+            burstCanvas.Children.Add(rainboomFrontGroup);
             tankGroup = BuildTankVisual();
             burstCanvas.Children.Add(tankGroup);
 
@@ -592,7 +670,10 @@ namespace RainbowDashDesktop
                 : pose.AngleDeg;
 
             bool contrailVisible = RenderContrail(sprint, lastContrailFacesRight);
-            bool rainboomVisible = RenderRainboom(sprint.RainboomProgress);
+            bool rainboomFacesRight = drag.IsDragging
+                ? drag.FacesRight
+                : (PatrolInProgress && patrolRoute != null ? patrolRoute.FacesRight : false);
+            bool rainboomVisible = RenderRainboom(sprint.RainboomProgress, rainboomFacesRight, sprint.BankAngleDeg);
             contrailCanvas.Visibility = contrailVisible || rainboomVisible ? Visibility.Visible : Visibility.Collapsed;
 
             bool sleeping = EffectiveRestPreview == "sleeping" || (EffectiveRestPreview == null && rest.Stage == RestStage.Sleeping);
@@ -603,7 +684,7 @@ namespace RainbowDashDesktop
                 rainbowBubble.Trigger(tank.EmittedCue, now, settings.CharacterLines && !focus.IsActive);
 
             RenderTank(tank);
-            burstCanvas.Visibility = tank.Visible ? Visibility.Visible : Visibility.Collapsed;
+            burstCanvas.Visibility = tank.Visible || rainboomVisible ? Visibility.Visible : Visibility.Collapsed;
 
             bool bubbleEligible = settings.CharacterLines && !focus.IsActive;
             RainbowBubbleFrame bubble = rainbowBubble.Sample(now, bubbleEligible, reduced);
@@ -678,47 +759,190 @@ namespace RainbowDashDesktop
             return true;
         }
 
-        private bool RenderRainboom(double progress)
+        private static Brush BuildRainboomConeBrush(bool facesRight)
         {
-            if (progress < 0.0 || progress >= 1.0)
+            LinearGradientBrush cone = new LinearGradientBrush
             {
-                for (int i = 0; i < rainboomRings.Length; i++) rainboomRings[i].Visibility = Visibility.Collapsed;
-                rainboomCoreRing.Visibility = Visibility.Collapsed;
+                StartPoint = facesRight ? new Point(1, 0.5) : new Point(0, 0.5),
+                EndPoint = facesRight ? new Point(0, 0.5) : new Point(1, 0.5)
+            };
+            cone.GradientStops.Add(new GradientStop(Color.FromArgb(228, 255, 255, 255), 0.0));
+            cone.GradientStops.Add(new GradientStop(Color.FromArgb(156, 184, 242, 255), 0.36));
+            cone.GradientStops.Add(new GradientStop(Color.FromArgb(68, 128, 224, 255), 0.74));
+            cone.GradientStops.Add(new GradientStop(Color.FromArgb(0, 128, 224, 255), 1.0));
+            cone.Freeze();
+            return cone;
+        }
+
+        private static Path CreateRainboomArcPath(Brush stroke)
+        {
+            ArcSegment segment = new ArcSegment
+            {
+                Point = new Point(0, 1),
+                Size = new Size(1, 1),
+                IsLargeArc = false,
+                RotationAngle = 0,
+                SweepDirection = SweepDirection.Clockwise
+            };
+            PathFigure figure = new PathFigure
+            {
+                StartPoint = new Point(0, -1),
+                IsClosed = false,
+                IsFilled = false
+            };
+            figure.Segments.Add(segment);
+            PathGeometry geometry = new PathGeometry();
+            geometry.Figures.Add(figure);
+            return new Path
+            {
+                Data = geometry,
+                Stroke = stroke,
+                StrokeThickness = 2.6,
+                StrokeStartLineCap = PenLineCap.Flat,
+                StrokeEndLineCap = PenLineCap.Flat,
+                Fill = Brushes.Transparent,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+        }
+
+        private static void UpdateRainboomArc(Path arcPath, double cx, double cy, double rx, double ry,
+            SweepDirection sweep, double thickness, double opacity)
+        {
+            PathGeometry geometry = (PathGeometry)arcPath.Data;
+            PathFigure figure = geometry.Figures[0];
+            ArcSegment segment = (ArcSegment)figure.Segments[0];
+            figure.StartPoint = new Point(cx, cy - ry);
+            segment.Point = new Point(cx, cy + ry);
+            segment.Size = new Size(rx, ry);
+            segment.SweepDirection = sweep;
+            arcPath.StrokeThickness = thickness;
+            arcPath.Opacity = opacity;
+            arcPath.Visibility = Visibility.Visible;
+        }
+
+        private bool RenderRainboom(double progress, bool facesRight, double bankAngleDeg)
+        {
+            SideRainboomFrame frame = SideRainboomGeometry.Compute(progress, facesRight, patrolLift.Y, bankAngleDeg);
+            if (!frame.Visible)
+            {
+                rainboomBackGroup.Visibility = Visibility.Collapsed;
+                rainboomFrontGroup.Visibility = Visibility.Collapsed;
+                rainboomCone.Visibility = Visibility.Collapsed;
+                for (int i = 0; i < rainboomStreaks.Length; i++) rainboomStreaks[i].Visibility = Visibility.Collapsed;
+                for (int i = 0; i < rainboomBackArcs.Length; i++)
+                {
+                    rainboomBackArcs[i].Visibility = Visibility.Collapsed;
+                    rainboomFrontArcs[i].Visibility = Visibility.Collapsed;
+                }
+                rainboomCoreBackArc.Visibility = Visibility.Collapsed;
+                rainboomCoreFrontArc.Visibility = Visibility.Collapsed;
                 return false;
             }
 
-            double centerX = 140.0;
-            double centerY = 108.0 + patrolLift.Y;
-            double inv = 1.0 - progress;
-            double ease = 1.0 - inv * inv * inv;
-            double alpha = progress < 0.14 ? progress / 0.14 : progress < 0.52 ? 1.0 : Math.Max(0.0, (1.0 - progress) / 0.48);
-            double outerRadius = 16.0 + ease * 106.0;
-            double thickness = Math.Max(1.3, 3.0 - progress * 1.6);
+            rainboomBackGroup.Visibility = Visibility.Visible;
+            rainboomFrontGroup.Visibility = Visibility.Visible;
+            rainboomBackRotate.Angle = frame.TiltAngleDeg;
+            rainboomBackRotate.CenterX = frame.CenterX;
+            rainboomBackRotate.CenterY = frame.CenterY;
+            rainboomFrontRotate.Angle = frame.TiltAngleDeg;
+            rainboomFrontRotate.CenterX = frame.CenterX;
+            rainboomFrontRotate.CenterY = frame.CenterY;
 
-            for (int i = 0; i < rainboomRings.Length; i++)
+            SweepDirection backSweep = frame.FacesRight ? SweepDirection.Clockwise : SweepDirection.Counterclockwise;
+            SweepDirection frontSweep = frame.FacesRight ? SweepDirection.Counterclockwise : SweepDirection.Clockwise;
+
+            if (frame.ConeOpacity > 0.01 && frame.ConeBaseHalfHeight > 2.0)
             {
-                double radius = outerRadius - i * 4.0;
-                if (radius <= 2.0)
+                double dir = frame.FacesRight ? 1.0 : -1.0;
+                double baseRx = Math.Max(1.0, frame.ConeBaseHalfHeight * SideRainboomGeometry.ForeshorteningRatio);
+                rainboomConeFigure.StartPoint = new Point(frame.ConeApexX, frame.ConeApexY);
+                rainboomConeTopCurve.Point1 = new Point(frame.CenterX + dir * 24.0, frame.CenterY - frame.ConeBaseHalfHeight * 0.36);
+                rainboomConeTopCurve.Point2 = new Point(frame.CenterX, frame.CenterY - frame.ConeBaseHalfHeight);
+                rainboomConeBaseArc.Point = new Point(frame.CenterX, frame.CenterY + frame.ConeBaseHalfHeight);
+                rainboomConeBaseArc.Size = new Size(baseRx, frame.ConeBaseHalfHeight);
+                rainboomConeBaseArc.SweepDirection = frontSweep;
+                rainboomConeBottomCurve.Point1 = new Point(frame.CenterX + dir * 24.0, frame.CenterY + frame.ConeBaseHalfHeight * 0.36);
+                rainboomConeBottomCurve.Point2 = new Point(frame.ConeApexX, frame.ConeApexY);
+
+                Brush coneBrush = frame.FacesRight ? rainboomConeBrushRight : rainboomConeBrushLeft;
+                if (!Object.ReferenceEquals(rainboomCone.Fill, coneBrush))
                 {
-                    rainboomRings[i].Visibility = Visibility.Collapsed;
-                    continue;
+                    rainboomCone.Fill = coneBrush;
+                    rainboomCone.Stroke = coneBrush;
                 }
-                rainboomRings[i].Width = radius * 2.0;
-                rainboomRings[i].Height = radius * 2.0;
-                rainboomRings[i].StrokeThickness = thickness;
-                rainboomRings[i].Opacity = alpha * (0.95 - i * 0.06);
-                Canvas.SetLeft(rainboomRings[i], centerX - radius);
-                Canvas.SetTop(rainboomRings[i], centerY - radius);
-                rainboomRings[i].Visibility = Visibility.Visible;
+                rainboomCone.Opacity = frame.ConeOpacity;
+                rainboomCone.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                rainboomCone.Visibility = Visibility.Collapsed;
             }
 
-            double coreRadius = Math.Max(4.0, outerRadius - 24.0);
-            rainboomCoreRing.Width = coreRadius * 2.0;
-            rainboomCoreRing.Height = coreRadius * 2.0;
-            rainboomCoreRing.Opacity = alpha * 0.85;
-            Canvas.SetLeft(rainboomCoreRing, centerX - coreRadius);
-            Canvas.SetTop(rainboomCoreRing, centerY - coreRadius);
-            rainboomCoreRing.Visibility = Visibility.Visible;
+            double thickness = Math.Max(1.5, 3.2 - progress * 1.5);
+            for (int i = 0; i < rainboomBackArcs.Length; i++)
+            {
+                double ry = frame.OuterRadiusY - i * frame.RingSpacingY;
+                double rx = frame.OuterRadiusX - i * frame.RingSpacingX;
+                if (ry <= 2.5 || rx <= 1.0)
+                {
+                    rainboomBackArcs[i].Visibility = Visibility.Collapsed;
+                    rainboomFrontArcs[i].Visibility = Visibility.Collapsed;
+                    continue;
+                }
+                double ringAlpha = frame.RingOpacity * (0.96 - i * 0.05);
+                UpdateRainboomArc(rainboomBackArcs[i], frame.CenterX, frame.CenterY, rx, ry, backSweep, thickness, ringAlpha);
+                UpdateRainboomArc(rainboomFrontArcs[i], frame.CenterX, frame.CenterY, rx, ry, frontSweep, thickness, ringAlpha);
+            }
+
+            if (frame.CoreOpacity > 0.01)
+            {
+                double coreRy = Math.Max(4.0, frame.OuterRadiusY - rainboomBackArcs.Length * frame.RingSpacingY);
+                double coreRx = Math.Max(1.4, coreRy * SideRainboomGeometry.ForeshorteningRatio);
+                double coreThickness = Math.Max(1.4, 2.5 - progress * 1.1);
+                UpdateRainboomArc(rainboomCoreBackArc, frame.CenterX, frame.CenterY, coreRx, coreRy, backSweep, coreThickness, frame.CoreOpacity);
+                UpdateRainboomArc(rainboomCoreFrontArc, frame.CenterX, frame.CenterY, coreRx, coreRy, frontSweep, coreThickness, frame.CoreOpacity);
+            }
+            else
+            {
+                rainboomCoreBackArc.Visibility = Visibility.Collapsed;
+                rainboomCoreFrontArc.Visibility = Visibility.Collapsed;
+            }
+
+            if (frame.StreakOpacity > 0.01 && frame.StreakLength > 1.0)
+            {
+                double backDir = frame.FacesRight ? -1.0 : 1.0;
+                double rad = frame.TiltAngleDeg * Math.PI / 180.0;
+                double cos = Math.Cos(rad);
+                double sin = Math.Sin(rad);
+                Brush[] streakBrushes = frame.FacesRight ? contrailBrushesRight : contrailBrushesLeft;
+                double streakThickness = Math.Max(1.4, 2.6 - progress * 1.0);
+                for (int i = 0; i < rainboomStreaks.Length; i++)
+                {
+                    double vNorm = (i - 2.5) / 2.5;
+                    double localY = vNorm * frame.OuterRadiusY * 0.82;
+                    double yRatio = Math.Min(0.95, Math.Abs(localY) / Math.Max(1.0, frame.OuterRadiusY));
+                    double localX = backDir * frame.OuterRadiusX * Math.Sqrt(Math.Max(0.0, 1.0 - yRatio * yRatio));
+                    double x1 = frame.CenterX + localX * cos - localY * sin;
+                    double y1 = frame.CenterY + localX * sin + localY * cos;
+                    double len = frame.StreakLength * (1.0 - Math.Abs(vNorm) * 0.22);
+                    Line streak = rainboomStreaks[i];
+                    streak.X1 = x1;
+                    streak.Y1 = y1;
+                    streak.X2 = x1 + backDir * len;
+                    streak.Y2 = y1 + vNorm * 2.5;
+                    if (!Object.ReferenceEquals(streak.Stroke, streakBrushes[i]))
+                        streak.Stroke = streakBrushes[i];
+                    streak.StrokeThickness = streakThickness;
+                    streak.Opacity = frame.StreakOpacity * (0.94 - Math.Abs(vNorm) * 0.14);
+                    streak.Visibility = Visibility.Visible;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < rainboomStreaks.Length; i++) rainboomStreaks[i].Visibility = Visibility.Collapsed;
+            }
+
             return true;
         }
 

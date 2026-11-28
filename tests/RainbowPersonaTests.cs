@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Shapes = System.Windows.Shapes;
 using RainbowDashDesktop;
 
 internal static class RainbowPersonaTests
@@ -161,6 +162,69 @@ internal static class RainbowPersonaTests
             "Fast patrol swoop drives visible rainbow contrail.");
         sprint.EndPatrol(20040);
         Check(!sprint.Sample(20400, true, false).Active, "Patrol contrail decays cleanly after landing.");
+    }
+
+    private static void TestSideRainboomGeometry()
+    {
+        Check(!SideRainboomGeometry.Compute(-0.01, false, 0, 0).Visible, "Negative progress hides side rainboom.");
+        Check(!SideRainboomGeometry.Compute(1.0, false, 0, 0).Visible, "Progress at 1.0 hides side rainboom.");
+        Check(!SideRainboomGeometry.Compute(1.4, true, 0, 0).Visible, "Progress above 1.0 hides side rainboom.");
+        Check(!SideRainboomGeometry.Compute(Double.NaN, false, 0, 0).Visible, "NaN progress hides side rainboom.");
+
+        double[] samples = new double[] { 0.0, 0.10, 0.30, 0.55, 0.85 };
+        for (int i = 0; i < samples.Length; i++)
+        {
+            SideRainboomFrame f = SideRainboomGeometry.Compute(samples[i], false, 0, 0);
+            Check(f.Visible, "In-range progress produces visible side rainboom frame.");
+            Check(f.OuterRadiusX > 0 && f.OuterRadiusX < f.OuterRadiusY * 0.45,
+                "Side rainboom ellipse stays foreshortened rather than circular.");
+            Check(f.RingSpacingX > 0 && f.RingSpacingX < f.RingSpacingY * 0.45,
+                "Concentric ring spacing preserves side-profile foreshortening.");
+            Check(f.FrontArcIsTrailingSide, "Front 3D wrap arc always stays on trailing side to keep face unobstructed.");
+            Check(f.OuterRadiusY >= 16.0 && f.OuterRadiusY <= 96.0, "Vertical shockwave semi-axis stays within stage bounds.");
+        }
+
+        SideRainboomFrame leftEarly = SideRainboomGeometry.Compute(0.05, false, 0, 0);
+        SideRainboomFrame leftLate = SideRainboomGeometry.Compute(0.75, false, 0, 0);
+        Check(leftLate.CenterX > leftEarly.CenterX + 10.0,
+            "Left-facing rainboom ring drifts backward (+X) opposite flight direction.");
+
+        SideRainboomFrame rightEarly = SideRainboomGeometry.Compute(0.05, true, 0, 0);
+        SideRainboomFrame rightLate = SideRainboomGeometry.Compute(0.75, true, 0, 0);
+        Check(rightLate.CenterX < rightEarly.CenterX - 10.0,
+            "Right-facing rainboom ring drifts backward (-X) opposite flight direction.");
+
+        SideRainboomFrame leftMirror = SideRainboomGeometry.Compute(0.28, false, -8.0, -3.2);
+        SideRainboomFrame rightMirror = SideRainboomGeometry.Compute(0.28, true, -8.0, 3.2);
+        Check(Math.Abs((leftMirror.CenterX + rightMirror.CenterX) * 0.5 - 140.0) < 0.001,
+            "Left and right rainboom centers mirror symmetrically around stage midline 140.");
+        Check(leftMirror.ConeApexX < leftMirror.CenterX - 40.0 && rightMirror.ConeApexX > rightMirror.CenterX + 40.0,
+            "Mach cone apex leads ahead of the shockwave ring in both flight directions.");
+        Check(Math.Abs((leftMirror.ConeApexX + rightMirror.ConeApexX) * 0.5 - 140.0) < 0.001,
+            "Mach cone apex mirrors symmetrically around stage midline 140.");
+        Check(leftMirror.TiltAngleDeg > 0 && rightMirror.TiltAngleDeg < 0 &&
+            Math.Abs(leftMirror.TiltAngleDeg + rightMirror.TiltAngleDeg) < 0.001,
+            "Left and right flight flip rainboom tilt angle symmetrically.");
+        Check(Math.Abs(leftMirror.CenterY - 106.0) < 0.001 && Math.Abs(leftMirror.CenterY - rightMirror.CenterY) < 0.001 &&
+            Math.Abs(leftMirror.ConeApexY - leftMirror.CenterY) < 0.001,
+            "Vertical lift applies identically to ring center and Mach cone apex.");
+
+        Check(Math.Abs(SideRainboomGeometry.Compute(0.3, false, 0, 40.0).TiltAngleDeg - 16.0) < 0.001 &&
+            Math.Abs(SideRainboomGeometry.Compute(0.3, true, 0, -40.0).TiltAngleDeg + 16.0) < 0.001,
+            "Extreme banking clamps rainboom tilt within [-16, 16] degrees.");
+
+        SideRainboomFrame onset = SideRainboomGeometry.Compute(0.10, false, 0, 0);
+        SideRainboomFrame mid = SideRainboomGeometry.Compute(0.30, false, 0, 0);
+        SideRainboomFrame late = SideRainboomGeometry.Compute(0.60, false, 0, 0);
+        Check(onset.ConeOpacity > 0.7 && onset.ConeOpacity > mid.ConeOpacity,
+            "Mach shock cone flashes to an early onset peak.");
+        Check(late.ConeOpacity == 0.0 && late.RingOpacity > 0.5,
+            "Mach shock cone fades to zero by progress 0.6 while rainbow ring remains visible through mid-boom.");
+        Check(onset.CoreOpacity > 0.7 && mid.RingOpacity >= 0.99,
+            "Inner Mach core flash and outer rainbow ring hold strong through expansion.");
+        Check(late.StreakLength > onset.StreakLength && mid.StreakOpacity > 0.7 &&
+            mid.ConeBaseHalfHeight <= mid.OuterRadiusY * 0.88 + 0.001,
+            "Backward shock streaks lengthen and cone base flares inside the expanding ring.");
     }
 
     private static void TestTouchComboAndRegions()
@@ -350,11 +414,22 @@ internal static class RainbowPersonaTests
                 Canvas contrail = (Canvas)Field(window, "contrailCanvas");
                 Canvas burst = (Canvas)Field(window, "burstCanvas");
                 Canvas tank = (Canvas)Field(window, "tankGroup");
-                Check(!bubble.IsHitTestVisible && !contrail.IsHitTestVisible && !burst.IsHitTestVisible && !tank.IsHitTestVisible,
-                    "All Rainbow Dash persona overlays are non-hittestable.");
+                Canvas rainboomBackGroup = (Canvas)Field(window, "rainboomBackGroup");
+                Canvas rainboomFrontGroup = (Canvas)Field(window, "rainboomFrontGroup");
+                Shapes.Path rainboomCone = (Shapes.Path)Field(window, "rainboomCone");
+                Shapes.Path[] rainboomBackArcs = (Shapes.Path[])Field(window, "rainboomBackArcs");
+                Shapes.Path[] rainboomFrontArcs = (Shapes.Path[])Field(window, "rainboomFrontArcs");
+                Shapes.Line[] rainboomStreaks = (Shapes.Line[])Field(window, "rainboomStreaks");
+                Check(!bubble.IsHitTestVisible && !contrail.IsHitTestVisible && !burst.IsHitTestVisible && !tank.IsHitTestVisible &&
+                    !rainboomBackGroup.IsHitTestVisible && !rainboomFrontGroup.IsHitTestVisible && !rainboomCone.IsHitTestVisible &&
+                    rainboomBackArcs.All(p => !p.IsHitTestVisible) && rainboomFrontArcs.All(p => !p.IsHitTestVisible) &&
+                    rainboomStreaks.All(s => !s.IsHitTestVisible),
+                    "All Rainbow Dash persona and side-rainboom overlays are non-hittestable.");
                 Check(bubble.Visibility == Visibility.Collapsed && contrail.Visibility == Visibility.Collapsed &&
-                    burst.Visibility == Visibility.Collapsed && tank.Visibility == Visibility.Collapsed,
-                    "Startup idle keeps all persona overlays collapsed.");
+                    burst.Visibility == Visibility.Collapsed && tank.Visibility == Visibility.Collapsed &&
+                    rainboomBackGroup.Visibility == Visibility.Collapsed && rainboomFrontGroup.Visibility == Visibility.Collapsed &&
+                    rainboomCone.Visibility == Visibility.Collapsed,
+                    "Startup idle keeps all persona and side-rainboom overlays collapsed.");
                 Check(!(bool)Call(window, "HasActiveRainbowEffects"), "Startup idle reports no active rainbow animation cadence.");
                 Check(!(bool)Call(window, "IsInteractiveAt", new Point(1, 1)), "Transparent window corner remains click-through.");
                 Check(Math.Abs(window.Width - 304) < 0.5, "Window width stays unchanged at 304.");
@@ -371,13 +446,71 @@ internal static class RainbowPersonaTests
                 Check(((RainbowBubbleController)Field(window, "rainbowBubble")).ActiveCue == RainbowCue.QuickVictory,
                     "Quick working-to-completed transition triggers QuickVictory voice line.");
 
+                window.GetType().GetField("lastContrailFacesRight", Hidden).SetValue(window, true);
                 Call(window, "TriggerManualRainboomPreview");
-                Check(contrail.Visibility == Visibility.Visible && bubble.Visibility == Visibility.Visible,
-                    "Manual Sonic Rainboom preview shows expanding burst ring behind sprite and speech bubble.");
+                Check(contrail.Visibility == Visibility.Visible && burst.Visibility == Visibility.Visible && bubble.Visibility == Visibility.Visible,
+                    "Manual Sonic Rainboom preview shows both behind-sprite back arc/cone and in-front-of-sprite front wrap arc with speech bubble.");
+                Check(rainboomBackGroup.Visibility == Visibility.Visible && rainboomCone.Visibility == Visibility.Visible &&
+                    rainboomFrontGroup.Visibility == Visibility.Visible &&
+                    rainboomBackArcs[0].Visibility == Visibility.Visible && rainboomFrontArcs[0].Visibility == Visibility.Visible,
+                    "Side-profile rainboom activates back group, Mach cone, and front wrap arc together.");
+
+                PathFigure backFig = ((PathGeometry)rainboomBackArcs[0].Data).Figures[0];
+                PathFigure frontFig = ((PathGeometry)rainboomFrontArcs[0].Data).Figures[0];
+                ArcSegment backSeg = (ArcSegment)backFig.Segments[0];
+                ArcSegment frontSeg = (ArcSegment)frontFig.Segments[0];
+                Check(backSeg.Size.Width > 0 && backSeg.Size.Width < backSeg.Size.Height * 0.45 &&
+                    frontSeg.Size.Width == backSeg.Size.Width && frontSeg.Size.Height == backSeg.Size.Height,
+                    "Rendered side-rainboom back and front arcs share a foreshortened elliptical profile.");
+                Check(backFig.StartPoint == frontFig.StartPoint && backSeg.Point == frontSeg.Point,
+                    "Back and front rainboom half-arcs join seamlessly at identical top and bottom endpoints.");
+                Check(backSeg.SweepDirection == SweepDirection.Counterclockwise && frontSeg.SweepDirection == SweepDirection.Clockwise,
+                    "Idle manual rainboom uses left-facing orientation so the front arc wraps the trailing side and leaves Rainbow Dash's face unobstructed.");
+                Check(!contrail.IsHitTestVisible && !burst.IsHitTestVisible &&
+                    !rainboomBackGroup.IsHitTestVisible && !rainboomFrontGroup.IsHitTestVisible,
+                    "Active rainboom canvases remain non-hittestable.");
                 Check(((RainbowBubbleController)Field(window, "rainbowBubble")).ActiveCue == RainbowCue.SonicRainboom,
                     "Higher-priority SonicRainboom preempts active QuickVictory bubble in UI.");
                 Check((bool)Call(window, "HasActiveRainbowEffects"), "Active rainboom upgrades render cadence.");
                 Check(!(bool)Call(window, "IsInteractiveAt", new Point(1, 1)), "Overlays never steal transparent click-through.");
+
+                long afterRainboomMs = ((System.Diagnostics.Stopwatch)Field(window, "interactionClock")).ElapsedMilliseconds +
+                    SprintDynamicsController.RainboomDurationMs + 50L;
+                Call(window, "AdvanceRainbowEffects", afterRainboomMs);
+                Check(rainboomBackGroup.Visibility == Visibility.Collapsed && rainboomFrontGroup.Visibility == Visibility.Collapsed &&
+                    contrail.Visibility == Visibility.Collapsed && burst.Visibility == Visibility.Collapsed,
+                    "Rainboom cleanly collapses both contrail and burst canvases once finished.");
+
+                RotateTransform backRotate = (RotateTransform)Field(window, "rainboomBackRotate");
+                RotateTransform frontRotate = (RotateTransform)Field(window, "rainboomFrontRotate");
+                PathFigure coneFig = (PathFigure)Field(window, "rainboomConeFigure");
+                Call(window, "RenderRainboom", 0.28, false, -3.2);
+                double leftBackAngle = backRotate.Angle;
+                double leftFrontAngle = frontRotate.Angle;
+                double leftApexX = coneFig.StartPoint.X;
+                double leftStreakDx = rainboomStreaks[0].X2 - rainboomStreaks[0].X1;
+                SweepDirection leftBackSweep = backSeg.SweepDirection;
+                SweepDirection leftFrontSweep = frontSeg.SweepDirection;
+
+                Call(window, "RenderRainboom", 0.28, true, 3.2);
+                double rightBackAngle = backRotate.Angle;
+                double rightFrontAngle = frontRotate.Angle;
+                double rightApexX = coneFig.StartPoint.X;
+                double rightStreakDx = rainboomStreaks[0].X2 - rainboomStreaks[0].X1;
+                SweepDirection rightBackSweep = backSeg.SweepDirection;
+                SweepDirection rightFrontSweep = frontSeg.SweepDirection;
+
+                Check(Math.Abs(leftBackAngle - leftFrontAngle) < 0.001 && Math.Abs(rightBackAngle - rightFrontAngle) < 0.001 &&
+                    Math.Abs(leftBackAngle + rightBackAngle) < 0.001,
+                    "Back and front rainboom layers share exact tilt rotation and mirror angle sign across facing.");
+                Check(Math.Abs((leftApexX + rightApexX) * 0.5 - 140.0) < 0.001,
+                    "Rendered Mach cone apex mirrors symmetrically around stage center.");
+                Check(leftStreakDx > 10.0 && rightStreakDx < -10.0 && Math.Abs(leftStreakDx + rightStreakDx) < 0.001,
+                    "Backward rainbow shock streaks flip horizontally and preserve mirrored length across facing.");
+                Check(leftBackSweep == SweepDirection.Counterclockwise && leftFrontSweep == SweepDirection.Clockwise &&
+                    rightBackSweep == SweepDirection.Clockwise && rightFrontSweep == SweepDirection.Counterclockwise,
+                    "3D wrap half-arc sweep directions mirror symmetrically between left and right flight.");
+                Call(window, "AdvanceRainbowEffects", afterRainboomMs + 10L);
 
                 UiSettings uiSettings = (UiSettings)Field(window, "settings");
                 RainbowBubbleController bubbleCtrl = (RainbowBubbleController)Field(window, "rainbowBubble");
@@ -423,6 +556,7 @@ internal static class RainbowPersonaTests
         {
             TestCatalogAndBubbles();
             TestSprintDynamics();
+            TestSideRainboomGeometry();
             TestTouchComboAndRegions();
             TestRestlessPegasus();
             TestNapEasterEggAndPatrol();
