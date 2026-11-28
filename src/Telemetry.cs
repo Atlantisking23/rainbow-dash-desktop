@@ -23,6 +23,10 @@ namespace RainbowDashDesktop
         public DateTime? LastObservedUtc, LastReadFailureUtc;
         public string QuotaSource = "", QuotaStatus = "unavailable", QuotaLastFailure = "";
         public DateTime? QuotaLastAttemptUtc;
+        internal DateTime CodexLatestStartedUtc = DateTime.MinValue;
+        internal string CodexTransientState;
+        internal DateTime CodexTransientUntil = DateTime.MinValue;
+        internal DateTime CodexTransientAt = DateTime.MinValue;
 
         internal PetSnapshot Copy() { return (PetSnapshot)MemberwiseClone(); }
     }
@@ -48,6 +52,7 @@ namespace RainbowDashDesktop
         private QuotaReading liveQuota;
         private string quotaFailure = "";
         private readonly Func<ProcessReading> processReader;
+        private readonly GeminiMonitor geminiMonitor;
         private readonly HashSet<string> unreadablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private volatile bool disposed;
         private int refreshRequested;
@@ -72,18 +77,23 @@ namespace RainbowDashDesktop
             return Path.Combine(codexHome, "sessions");
         }
 
-        public CodexMonitor() : this(DefaultSessionRoot(), ReadProcesses, true, new LiveQuotaReader(), true) { }
+        public CodexMonitor() : this(DefaultSessionRoot(), ReadProcesses, true, new LiveQuotaReader(), true, new GeminiMonitor()) { }
 
         // The deterministic constructor exercises reconnection against isolated fixture
         // files. The normal adapter still reads only the configured local sessions.
         internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker)
-            : this(root, reader, startWorker, null, false) { }
+            : this(root, reader, startWorker, null, false, null) { }
 
         internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker, ILiveQuotaReader liveReader, bool startQuotaWorker)
+            : this(root, reader, startWorker, liveReader, startQuotaWorker, null) { }
+
+        internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker, ILiveQuotaReader liveReader, bool startQuotaWorker, GeminiMonitor gemini)
         {
             sessionRoot = root;
             processReader = reader;
             quotaReader = liveReader;
+            geminiMonitor = gemini;
+            if (geminiMonitor != null) geminiMonitor.OnWake = SignalWake;
             if (startWorker)
             {
                 worker = new Thread(Work) { IsBackground = true, Name = "Rainbow Dash Codex metadata" };
@@ -115,9 +125,12 @@ namespace RainbowDashDesktop
             lock (quotaGate) quotaSchedule.Request(DateTime.UtcNow);
             SignalQuota();
             lock (discoveryGate) { fullScanRequested = true; watcherNeedsRebuild = true; }
+            if (geminiMonitor != null) geminiMonitor.RequestRefresh();
             Interlocked.Exchange(ref refreshRequested, 1);
-            try { wake.Set(); } catch (ObjectDisposedException) { }
+            SignalWake();
         }
+
+        private void SignalWake() { try { wake.Set(); } catch (ObjectDisposedException) { } }
 
         private void Work()
         {
@@ -185,6 +198,10 @@ namespace RainbowDashDesktop
             }
             List<SessionTrack> active = sessions.Values.Where(s => s.IsUser && s.Active).ToList();
             PetSnapshot current = Compose(active, running, transientState, transientUntil, now);
+            current.CodexLatestStartedUtc = active.Count > 0 ? active.Max(s => s.StartedUtc) : DateTime.MinValue;
+            current.CodexTransientState = transientState;
+            current.CodexTransientUntil = transientUntil;
+            current.CodexTransientAt = transientAt;
             current.SessionCount = sessions.Count;
             current.ProcessSource = processSource;
             current.LastObservedUtc = lastObservedUtc;
@@ -192,6 +209,21 @@ namespace RainbowDashDesktop
             current.LastReadFailure = lastReadFailure;
             current.ConnectionStatus = discoveryFailed || processCheckFailed || unreadablePaths.Count > 0 ? "retrying" : running && sessions.Count > 0 ? "connected" : "waiting";
             ApplyQuota(current, now);
+            if (geminiMonitor != null)
+            {
+                ProviderObservation geminiObservation;
+                try { geminiObservation = geminiMonitor.Poll(now); }
+                catch (Exception error)
+                {
+                    geminiObservation = new ProviderObservation
+                    {
+                        ConnectionStatus = "retrying",
+                        LastReadFailure = "gemini-poll: " + error.GetType().Name,
+                        LastReadFailureUtc = now
+                    };
+                }
+                current = ProviderSnapshotMerger.Merge(current, geminiObservation, now);
+            }
             lock (gate) snapshot = current;
         }
 
@@ -595,6 +627,7 @@ namespace RainbowDashDesktop
             bool stopped = worker == null || (worker != Thread.CurrentThread && worker.Join(3000));
             bool quotaStopped = quotaWorker == null || (quotaWorker != Thread.CurrentThread && quotaWorker.Join(1500));
             if (watcher != null) watcher.Dispose();
+            if (geminiMonitor != null) { geminiMonitor.OnWake = null; geminiMonitor.Dispose(); }
             if (stopped) wake.Dispose();
             if (quotaStopped) quotaWake.Dispose();
         }

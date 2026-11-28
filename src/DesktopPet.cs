@@ -588,7 +588,7 @@ namespace RainbowDashDesktop
             if (previewPath != null || smokeTest || previewRest != null || previewTank) settings = new UiSettings();
             rest.Configure(settings.SleepDelayMinutes * 60000L, interactionClock.ElapsedMilliseconds);
 
-            Title = "云宝 · Codex 桌宠";
+            Title = "云宝 · Codex / Gemini 桌宠";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             AllowsTransparency = true;
@@ -902,9 +902,7 @@ namespace RainbowDashDesktop
 
         internal static string ConnectionLabel(PetSnapshot snapshot)
         {
-            if (snapshot.ConnectionStatus == "retrying") return "本机状态读取暂不可用 · 自动重连中";
-            if (snapshot.ConnectionStatus == "connected") return "本机 ChatGPT / Codex 状态已同步";
-            return snapshot.CodexRunning ? "正在同步本机任务状态…" : "等待本机 ChatGPT / Codex 启动";
+            return ProviderSnapshotMerger.ConnectionLabel(snapshot);
         }
 
         internal static string QuotaStatusLabel(PetSnapshot snapshot)
@@ -2013,7 +2011,7 @@ namespace RainbowDashDesktop
         {
             try
             {
-                tray = new Forms.NotifyIcon { Text = "云宝 · Codex 任务与额度", Visible = false };
+                tray = new Forms.NotifyIcon { Text = "云宝 · Codex / Gemini 任务与额度", Visible = false };
                 AnimationClip idle;
                 if (clips.TryGetValue("idle", out idle) && idle.Frames.Count > 0)
                 {
