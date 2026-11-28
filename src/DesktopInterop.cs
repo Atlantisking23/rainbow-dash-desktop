@@ -21,7 +21,8 @@ namespace RainbowDashDesktop
     internal static class DesktopInterop
     {
         private const int GwlExStyle = -20, GwlStyle = -16;
-        private const long WsExTransparent = 0x20, WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
+        private const long WsExTransparent = 0x20, WsExToolWindow = 0x00000080, WsExNoActivate = 0x08000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
+        private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200;
         [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
@@ -45,6 +46,7 @@ namespace RainbowDashDesktop
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)] private static extern IntPtr GetWindowLong64(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowLong", SetLastError = true)] private static extern int SetWindowLong32(IntPtr window, int index, int value);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)] private static extern IntPtr SetWindowLong64(IntPtr window, int index, IntPtr value);
+        [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
         [DllImport("kernel32.dll")] private static extern void SetLastError(uint value);
         private static long Style(IntPtr window, int index)
         { return IntPtr.Size == 8 ? GetWindowLong64(window, index).ToInt64() : (uint)GetWindowLong32(window, index); }
@@ -98,19 +100,37 @@ namespace RainbowDashDesktop
         }
         public static bool SetClickThrough(IntPtr ownWindow, bool transparent)
         {
+            return UpdateOwnExStyle(ownWindow, transparent ? WsExTransparent : 0, transparent ? 0 : WsExTransparent);
+        }
+        internal static bool IsClickThrough(IntPtr ownWindow)
+        { return ownWindow != IntPtr.Zero && (Style(ownWindow, GwlExStyle) & WsExTransparent) != 0; }
+
+        internal static bool PlaceBehind(IntPtr targetWindow, IntPtr insertAfterWindow)
+        {
+            if (targetWindow == IntPtr.Zero || insertAfterWindow == IntPtr.Zero || targetWindow == insertAfterWindow ||
+                !IsWindow(targetWindow) || !IsWindow(insertAfterWindow)) return false;
+            return SetWindowPos(targetWindow, insertAfterWindow, 0, 0, 0, 0,
+                SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
+        }
+
+        internal static bool ApplyClickThroughOverlayStyles(IntPtr window)
+        {
+            return UpdateOwnExStyle(window, WsExToolWindow | WsExNoActivate | WsExTransparent, 0);
+        }
+
+        private static bool UpdateOwnExStyle(IntPtr ownWindow, long addMask, long removeMask)
+        {
             uint process;
             if (ownWindow == IntPtr.Zero || !IsWindow(ownWindow) || GetWindowThreadProcessId(ownWindow, out process) == 0 ||
                 process != (uint)Process.GetCurrentProcess().Id) return false;
             long current = Style(ownWindow, GwlExStyle);
-            long desired = transparent ? current | WsExTransparent : current & ~WsExTransparent;
+            long desired = (current | addMask) & ~removeMask;
             if (current == desired) return true;
             SetLastError(0);
             long old = IntPtr.Size == 8 ? SetWindowLong64(ownWindow, GwlExStyle, new IntPtr(desired)).ToInt64() :
                 SetWindowLong32(ownWindow, GwlExStyle, unchecked((int)desired));
             return old != 0 || Marshal.GetLastWin32Error() == 0;
         }
-        internal static bool IsClickThrough(IntPtr ownWindow)
-        { return ownWindow != IntPtr.Zero && (Style(ownWindow, GwlExStyle) & WsExTransparent) != 0; }
     }
 
     // The window maps the pointer through its current Image transform, including

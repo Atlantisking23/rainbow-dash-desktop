@@ -90,6 +90,7 @@ namespace RainbowDashDesktop
         {
             settings.KeepOnTop = enabled;
             Topmost = enabled;
+            SyncRainbowFxPlacement();
             SaveSettings();
         }
 

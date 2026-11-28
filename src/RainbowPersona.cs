@@ -232,12 +232,12 @@ namespace RainbowDashDesktop
         public const double FullContrailSpeedDipPerSec = 1200.0;
         public const double RainboomSweepDistanceDip = 360.0;
         public const double MaxBankAngleDeg = 7.0;
-        public const long RainboomDurationMs = 560;
+        public const long RainboomDurationMs = 760;
         public const long DragRainboomCooldownMs = 4000;
         public const long DirectRainboomCooldownMs = 2500;
-        public const long DecayDurationMs = 320;
-        public const double MaxTrailLengthDip = 88.0;
-        private const int MaxTrailSamples = 14;
+        public const long DecayDurationMs = 420;
+        public const double MaxTrailLengthDip = 250.0;
+        private const int MaxTrailSamples = 22;
         private static readonly ContrailNode[] EmptyTrail = new ContrailNode[0];
 
         private struct TrailSample
@@ -389,7 +389,7 @@ namespace RainbowDashDesktop
                 return;
             }
 
-            if (!hasPosition || releaseAt >= 0)
+            if (!hasPosition || releaseAt >= 0 || samples.Count == 0)
             {
                 hasPosition = true;
                 currentPosition = position;
@@ -397,8 +397,9 @@ namespace RainbowDashDesktop
                 releaseAt = -1;
                 samples.Clear();
                 double dir = facesRight ? -1.0 : 1.0;
-                for (int i = 4; i >= 1; i--)
-                    samples.Add(new TrailSample { X = position.X + dir * i * 16.0, Y = position.Y + i * 1.5, TimeMs = now - i * 40, Intensity = 0.78 });
+                for (int i = 5; i >= 1; i--)
+                    samples.Add(new TrailSample { X = position.X + dir * i * 22.0, Y = position.Y + i * 1.6, TimeMs = now - i * 40, Intensity = 0.82 });
+                samples.Add(new TrailSample { X = position.X, Y = position.Y, TimeMs = now, Intensity = 0.82 });
             }
 
             long dt = now - lastSampleAt;
@@ -572,6 +573,8 @@ namespace RainbowDashDesktop
         public double OuterRadiusX;
         public double RingSpacingY;
         public double RingSpacingX;
+        public double RingThickness;
+        public double CoreThickness;
         public double TiltAngleDeg;
         public double RingOpacity;
         public double CoreOpacity;
@@ -587,7 +590,7 @@ namespace RainbowDashDesktop
     internal static class SideRainboomGeometry
     {
         public const double ForeshorteningRatio = 0.34;
-        public const double RingSpacingDip = 4.6;
+        public const double RingSpacingDip = 8.0;
         public const double MaxTiltAngleDeg = 16.0;
 
         public static SideRainboomFrame Compute(double progress, bool facesRight, double liftY, double bankAngleDeg)
@@ -604,47 +607,51 @@ namespace RainbowDashDesktop
 
             double inv = 1.0 - progress;
             double ease = 1.0 - inv * inv * inv;
-            double startX = facesRight ? 152.0 : 128.0;
+            double startX = facesRight ? 156.0 : 124.0;
             double backwardDir = facesRight ? -1.0 : 1.0;
-            double centerX = startX + backwardDir * 26.0 * ease;
+            double centerX = startX + backwardDir * 68.0 * ease;
             double centerY = 114.0 + liftY;
 
-            double outerRadiusY = 16.0 + ease * 80.0;
+            double outerRadiusY = 24.0 + ease * 200.0;
             double outerRadiusX = outerRadiusY * ForeshorteningRatio;
             double ringSpacingY = RingSpacingDip;
             double ringSpacingX = ringSpacingY * ForeshorteningRatio;
+            double ringThickness = 8.4 - progress * 2.4;
+            double coreThickness = 6.0 - progress * 2.4;
 
             double safeBank = Double.IsNaN(bankAngleDeg) || Double.IsInfinity(bankAngleDeg) ? 0.0 : bankAngleDeg;
             double tiltAngleDeg = Clamp((facesRight ? -9.0 : 9.0) + safeBank * 0.55, -MaxTiltAngleDeg, MaxTiltAngleDeg);
 
             double ringOpacity = progress < 0.12
-                ? 0.20 + 0.80 * (progress / 0.12)
-                : progress < 0.52
+                ? 0.25 + 0.75 * (progress / 0.12)
+                : progress < 0.54
                     ? 1.0
-                    : Math.Max(0.0, (1.0 - progress) / 0.48);
+                    : Math.Max(0.0, (1.0 - progress) / 0.46);
 
             double coreOpacity = progress < 0.08
-                ? 0.35 + 0.60 * (progress / 0.08)
-                : progress < 0.38
+                ? 0.40 + 0.58 * (progress / 0.08)
+                : progress < 0.40
+                    ? 0.98
+                    : Math.Max(0.0, 0.98 * (1.0 - (progress - 0.40) / 0.44));
+
+            double coneOpacity = progress < 0.12
+                ? 0.30 + 0.65 * (progress / 0.12)
+                : progress < 0.24
                     ? 0.95
-                    : Math.Max(0.0, 0.95 * (1.0 - (progress - 0.38) / 0.44));
+                    : progress < 0.62
+                        ? 0.95 * (1.0 - (progress - 0.24) / 0.38)
+                        : 0.0;
 
-            double coneOpacity = progress < 0.10
-                ? 0.25 + 0.65 * (progress / 0.10)
-                : progress < 0.55
-                    ? 0.90 * (1.0 - (progress - 0.10) / 0.45)
-                    : 0.0;
-
-            double coneApexX = facesRight ? centerX + 54.0 : centerX - 54.0;
+            double coneApexX = facesRight ? centerX + 94.0 : centerX - 94.0;
             double coneApexY = centerY;
-            double coneBaseHalfHeight = Math.Min(outerRadiusY * 0.88, 18.0 + ease * 58.0);
+            double coneBaseHalfHeight = Math.Min(outerRadiusY * 0.86, 28.0 + ease * 148.0);
 
-            double streakLength = 14.0 + ease * 46.0;
+            double streakLength = 34.0 + ease * 145.0;
             double streakOpacity = progress < 0.14
-                ? 0.15 + 0.75 * (progress / 0.14)
-                : progress < 0.48
-                    ? 0.90
-                    : Math.Max(0.0, 0.90 * (1.0 - (progress - 0.48) / 0.44));
+                ? 0.20 + 0.75 * (progress / 0.14)
+                : progress < 0.52
+                    ? 0.95
+                    : Math.Max(0.0, 0.95 * (1.0 - (progress - 0.52) / 0.44));
 
             return new SideRainboomFrame
             {
@@ -656,6 +663,8 @@ namespace RainbowDashDesktop
                 OuterRadiusX = outerRadiusX,
                 RingSpacingY = ringSpacingY,
                 RingSpacingX = ringSpacingX,
+                RingThickness = ringThickness,
+                CoreThickness = coreThickness,
                 TiltAngleDeg = tiltAngleDeg,
                 RingOpacity = ringOpacity,
                 CoreOpacity = coreOpacity,

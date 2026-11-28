@@ -379,8 +379,12 @@ namespace RainbowDashDesktop
 
     internal sealed partial class PetWindow : Window
     {
-        private const double BaseWidth = 304;
-        private const double StageHeight = 234;
+        internal const double BaseWidth = 304;
+        internal const double StageHeight = 234;
+        internal const double StageMarginLeft = 12;
+        internal const double StageMarginTop = 2;
+        internal const double StageMarginBottom = 6;
+        internal const double NormalHeight = StageHeight + StageMarginTop + StageMarginBottom;
         private const int GwlExStyle = -20;
         private const int WmMouseActivate = 0x0021;
         private const int WmDisplayChange = 0x007E;
@@ -618,7 +622,7 @@ namespace RainbowDashDesktop
             normalStack = stack;
             root.Children.Add(stack);
 
-            Grid stage = new Grid { Width = BaseWidth - 24, Height = StageHeight, Margin = new Thickness(12, 2, 12, 6), Background = Brushes.Transparent };
+            Grid stage = new Grid { Width = BaseWidth - StageMarginLeft * 2, Height = StageHeight, Margin = new Thickness(StageMarginLeft, StageMarginTop, StageMarginLeft, StageMarginBottom), Background = Brushes.Transparent };
             petStage = stage;
             stage.MouseEnter += PetMouseEnter;
             stage.MouseLeftButtonDown += PetPointerDown;
@@ -746,7 +750,7 @@ namespace RainbowDashDesktop
             saveTimer.Tick += delegate { saveTimer.Stop(); SaveSettings(); };
             SourceInitialized += WindowSourceInitialized;
             Loaded += WindowLoaded;
-            LocationChanged += delegate { if (positioned && !closing && previewPath == null && !smokeTest && !PatrolInProgress) { saveTimer.Stop(); saveTimer.Start(); } };
+            LocationChanged += delegate { SyncRainbowFxPlacement(); if (positioned && !closing && previewPath == null && !smokeTest && !PatrolInProgress) { saveTimer.Stop(); saveTimer.Start(); } };
             interactionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
             interactionTimer.Tick += delegate { UpdateInteraction(); };
             IsVisibleChanged += delegate { OnPetVisibilityChanged(); };
@@ -1882,6 +1886,7 @@ namespace RainbowDashDesktop
             {
                 if (EdgeDockGeometry.CompactSize(dockTarget.Edge, settings.Scale) != dockTarget.Bounds.Size) RefreshDockGeometry();
                 else LayoutEdge();
+                SyncRainbowFxPlacement();
                 return;
             }
             root.LayoutTransform = Transform.Identity;
@@ -1889,6 +1894,7 @@ namespace RainbowDashDesktop
             root.Height = (StageHeight + 8) * settings.Scale;
             Width = root.Width; Height = root.Height;
             quotaRing.Root.Visibility = settings.QuotaCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            SyncRainbowFxPlacement();
         }
 
         private ContextMenu BuildContextMenu()
@@ -2447,6 +2453,7 @@ namespace RainbowDashDesktop
             CancelPatrol(interactionClock.ElapsedMilliseconds, false);
             SaveSettings();
             StopRenderCadence();
+            DisposeRainbowFx();
             UnregisterVisibilityShortcut();
             CloseQuotaDetails();
             if (pollTimer != null) pollTimer.Stop();

@@ -20,6 +20,7 @@ namespace RainbowDashDesktop
             }
             else if (!demo && !smokeTest)
                 interactionTimer.Start();
+            SyncRainbowFxPlacement();
             UpdateRenderCadence();
         }
 
