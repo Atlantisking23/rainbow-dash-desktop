@@ -16,9 +16,11 @@ namespace RainbowDashDesktop
         internal int ActiveTasks;
         internal int SessionCount;
         internal DateTime LatestStartedUtc = DateTime.MinValue;
+        internal DateTime OldestStartedUtc = DateTime.MinValue;
         internal string TransientState;
         internal DateTime TransientUntil = DateTime.MinValue;
         internal DateTime TransientAt = DateTime.MinValue;
+        internal ProviderTaskEvent LastTerminalEvent;
         internal DateTime? LastObservedUtc;
         internal string ConnectionStatus = "waiting";
         internal string ProcessSource = "";
@@ -123,6 +125,7 @@ namespace RainbowDashDesktop
         internal DateTime StartedUtc = DateTime.MinValue;
         internal DateTime LastEventUtc = DateTime.MinValue;
         internal DateTime? ErrorStallUtc;
+        internal int LastTerminalDurationSeconds;
 
         internal bool CanPrune(DateTime now)
         {
@@ -147,7 +150,9 @@ namespace RainbowDashDesktop
             {
                 if (status == "CANCELLED" || status == "CANCELED")
                 {
+                    LastTerminalDurationSeconds = ProviderTaskEvent.ClampDurationSeconds(StartedUtc, timestamp);
                     Active = false;
+                    StartedUtc = DateTime.MinValue;
                     ErrorStallUtc = null;
                     return "interrupted";
                 }
@@ -167,7 +172,9 @@ namespace RainbowDashDesktop
                         Active = true;
                         return null;
                     }
+                    LastTerminalDurationSeconds = ProviderTaskEvent.ClampDurationSeconds(StartedUtc, timestamp);
                     Active = false;
+                    StartedUtc = DateTime.MinValue;
                     return "completed";
                 }
                 if (!Active) StartedUtc = timestamp.AddSeconds(-3);
@@ -179,7 +186,9 @@ namespace RainbowDashDesktop
             {
                 if (status == "CANCELLED" || status == "CANCELED")
                 {
+                    LastTerminalDurationSeconds = ProviderTaskEvent.ClampDurationSeconds(StartedUtc, timestamp);
                     Active = false;
+                    StartedUtc = DateTime.MinValue;
                     ErrorStallUtc = null;
                     return "interrupted";
                 }
@@ -237,6 +246,8 @@ namespace RainbowDashDesktop
         private bool firstPoll = true;
         private string transientState;
         private DateTime transientUntil = DateTime.MinValue, transientAt = DateTime.MinValue;
+        private long terminalSequence;
+        private ProviderTaskEvent lastTerminalEvent;
 
         internal Action OnWake;
 
@@ -330,9 +341,11 @@ namespace RainbowDashDesktop
                 ActiveTasks = active.Count,
                 SessionCount = sessions.Count,
                 LatestStartedUtc = active.Count > 0 ? active.Max(s => s.StartedUtc) : DateTime.MinValue,
+                OldestStartedUtc = active.Count > 0 ? active.Min(s => s.StartedUtc) : DateTime.MinValue,
                 TransientState = transientState,
                 TransientUntil = transientUntil,
                 TransientAt = transientAt,
+                LastTerminalEvent = lastTerminalEvent,
                 LastObservedUtc = lastObservedUtc,
                 ProcessSource = processSource,
                 LastReadFailure = lastReadFailure,
@@ -346,13 +359,18 @@ namespace RainbowDashDesktop
             if (!session.Active || !session.ErrorStallUtc.HasValue) return;
             DateTime stallAt = session.ErrorStallUtc.Value.AddSeconds(ErrorStallTimeoutSeconds);
             if (now < stallAt) return;
+            int duration = ProviderTaskEvent.ClampDurationSeconds(session.StartedUtc, now);
+            session.LastTerminalDurationSeconds = duration;
             session.Active = false;
+            session.StartedUtc = DateTime.MinValue;
             session.ErrorStallUtc = null;
             if (!historical && stallAt >= now.AddSeconds(-15) && stallAt >= transientAt)
             {
                 transientAt = stallAt;
                 transientState = "interrupted";
                 transientUntil = now.AddSeconds(8);
+                terminalSequence++;
+                lastTerminalEvent = new ProviderTaskEvent("gemini", "interrupted", now, duration, terminalSequence);
             }
         }
 
@@ -582,6 +600,7 @@ namespace RainbowDashDesktop
                     session.Active = false;
                     session.ErrorStallUtc = null;
                     session.StartedUtc = session.LastEventUtc = DateTime.MinValue;
+                    session.LastTerminalDurationSeconds = 0;
                     session.Historical = true;
                     session.Baseline = true;
                     session.ReplayRequested = false;
@@ -646,6 +665,8 @@ namespace RainbowDashDesktop
                 transientAt = timestamp;
                 transientState = terminal;
                 transientUntil = now.AddSeconds(terminal == "interrupted" ? 8 : 6);
+                terminalSequence++;
+                lastTerminalEvent = new ProviderTaskEvent("gemini", terminal, timestamp, session.LastTerminalDurationSeconds, terminalSequence);
             }
         }
 
@@ -672,6 +693,11 @@ namespace RainbowDashDesktop
             bool geminiRunning = gemini.Running;
             result.CodexRunning = codexRunning || geminiRunning;
             result.ActiveTasks = codex.ActiveTasks + gemini.ActiveTasks;
+            result.CodexActiveTasks = codex.ActiveTasks;
+            result.GeminiActiveTasks = gemini.ActiveTasks;
+            result.ActiveProvider = codex.ActiveTasks > 0 && gemini.ActiveTasks > 0
+                ? "both"
+                : codex.ActiveTasks > 0 ? "codex" : gemini.ActiveTasks > 0 ? "gemini" : "";
             result.SessionCount = codex.SessionCount + gemini.SessionCount;
 
             if (codexRunning && geminiRunning) result.Source = "Codex + Gemini 本地日志";
@@ -774,6 +800,40 @@ namespace RainbowDashDesktop
             }
             DateTime geminiLatestStart = gemini.ActiveTasks > 0 ? gemini.LatestStartedUtc : DateTime.MinValue;
             DateTime latestStart = codexLatestStart >= geminiLatestStart ? codexLatestStart : geminiLatestStart;
+
+            DateTime codexOldestStart = DateTime.MinValue;
+            if (codex.ActiveTasks > 0)
+            {
+                if (codex.CodexOldestStartedUtc > DateTime.MinValue) codexOldestStart = codex.CodexOldestStartedUtc;
+                else if (codex.OldestActiveStartedUtc.HasValue && codex.OldestActiveStartedUtc.Value > DateTime.MinValue) codexOldestStart = codex.OldestActiveStartedUtc.Value;
+                else codexOldestStart = codexLatestStart;
+            }
+            DateTime geminiOldestStart = DateTime.MinValue;
+            if (gemini.ActiveTasks > 0)
+            {
+                if (gemini.OldestStartedUtc > DateTime.MinValue) geminiOldestStart = gemini.OldestStartedUtc;
+                else if (gemini.LatestStartedUtc > DateTime.MinValue) geminiOldestStart = gemini.LatestStartedUtc;
+            }
+            DateTime? oldestStart = null;
+            if (codexOldestStart > DateTime.MinValue) oldestStart = codexOldestStart;
+            if (geminiOldestStart > DateTime.MinValue && (!oldestStart.HasValue || geminiOldestStart < oldestStart.Value))
+                oldestStart = geminiOldestStart;
+            result.OldestActiveStartedUtc = result.ActiveTasks > 0 ? oldestStart : null;
+
+            ProviderTaskEvent codexEvent = codex.CodexTerminalEvent;
+            ProviderTaskEvent geminiEvent = gemini.LastTerminalEvent;
+            result.CodexTerminalEvent = codexEvent;
+            result.GeminiTerminalEvent = geminiEvent;
+            if (codexEvent != null && geminiEvent != null)
+            {
+                if (geminiEvent.OccurredUtc > codexEvent.OccurredUtc) result.LatestTerminalEvent = geminiEvent;
+                else if (codexEvent.OccurredUtc > geminiEvent.OccurredUtc) result.LatestTerminalEvent = codexEvent;
+                else result.LatestTerminalEvent = termIsGemini ? geminiEvent : codexEvent;
+            }
+            else
+            {
+                result.LatestTerminalEvent = geminiEvent ?? codexEvent;
+            }
 
             bool briefTerminal = !String.IsNullOrEmpty(termState) && now < termUntil &&
                 (result.ActiveTasks == 0 || (now < termStarted.AddSeconds(3) && latestStart < termStarted));

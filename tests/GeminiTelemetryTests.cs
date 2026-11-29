@@ -433,6 +433,270 @@ public static class GeminiTelemetryTests
         }
     }
 
+    private static void TaskEventAndDurationParityTests(DateTime baseNow)
+    {
+        DateTime now = new DateTime(baseNow.Year, baseNow.Month, baseNow.Day, baseNow.Hour, baseNow.Minute, baseNow.Second, DateTimeKind.Utc);
+
+        ProviderTaskEvent clampedLow = new ProviderTaskEvent("codex", "completed", now, -12, 1);
+        ProviderTaskEvent clampedHigh = new ProviderTaskEvent("gemini", "interrupted", now, 999999, 2);
+        Assert(clampedLow.DurationSeconds == 0 && clampedHigh.DurationSeconds == 86400,
+            "ProviderTaskEvent clamps duration seconds into [0, 86400]");
+        Assert(ProviderTaskEvent.ClampDurationSeconds(DateTime.MinValue, now) == 0 &&
+            ProviderTaskEvent.ClampDurationSeconds(now, now.AddSeconds(-5)) == 0 &&
+            ProviderTaskEvent.ClampDurationSeconds(now, now.AddDays(2)) == 86400 &&
+            ProviderTaskEvent.ClampDurationSeconds(now, now.AddSeconds(42)) == 42,
+            "ClampDurationSeconds handles missing starts, reversed clocks, and 24h ceiling");
+        Assert(clampedLow.Key == "codex:1:" + now.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) &&
+            clampedHigh.Key != clampedLow.Key,
+            "ProviderTaskEvent.Key uniquely encodes provider, sequence, and occurrence ticks");
+
+        string fixtureParent = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "work", "gemini-tests"));
+        string fixtureRoot = Path.Combine(fixtureParent, "parity-" + Guid.NewGuid().ToString("N"));
+        string codexOnlyRoot = Path.Combine(fixtureRoot, "codex-only");
+        string geminiOnlyRoot = Path.Combine(fixtureRoot, "gemini-only");
+        string bothCodexRoot = Path.Combine(fixtureRoot, "both-codex");
+        string bothBrainRoot = Path.Combine(fixtureRoot, "both-brain");
+        Directory.CreateDirectory(codexOnlyRoot);
+        Directory.CreateDirectory(geminiOnlyRoot);
+        Directory.CreateDirectory(bothCodexRoot);
+        Directory.CreateDirectory(bothBrainRoot);
+        try
+        {
+            string codexFile = Path.Combine(codexOnlyRoot, "rollout-parity.jsonl");
+            File.WriteAllText(codexFile,
+                CodexMetadataLine() +
+                CodexEventLine(now.AddSeconds(-40), "task_started", "hist-turn") +
+                CodexEventLine(now.AddSeconds(-20), "task_complete", "hist-turn"));
+            ProcessReading codexProc = new ProcessReading { Running = true, StartedUtc = now.AddMinutes(-5), Source = "OpenAI.Codex desktop" };
+
+            using (CodexMonitor codexMonitor = new CodexMonitor(codexOnlyRoot, delegate { return codexProc; }, false))
+            {
+                codexMonitor.PollForTest(now);
+                PetSnapshot baseline = codexMonitor.Read();
+                Assert(baseline.CodexTerminalEvent == null && baseline.LatestTerminalEvent == null &&
+                    baseline.CodexActiveTasks == 0 && baseline.GeminiActiveTasks == 0 &&
+                    baseline.ActiveProvider == "" && !baseline.OldestActiveStartedUtc.HasValue,
+                    "historical Codex replay emits no terminal event and leaves active metadata empty");
+
+                File.AppendAllText(codexFile, CodexEventLine(now.AddSeconds(10), "task_started", "live-1"));
+                codexMonitor.PollForTest(now.AddSeconds(15));
+                PetSnapshot activeCodex = codexMonitor.Read();
+                Assert(activeCodex.CodexActiveTasks == 1 && activeCodex.GeminiActiveTasks == 0 &&
+                    activeCodex.ActiveProvider == "codex" && activeCodex.OldestActiveStartedUtc == now.AddSeconds(10),
+                    "active Codex task populates CodexActiveTasks, ActiveProvider, and OldestActiveStartedUtc");
+
+                File.AppendAllText(codexFile, CodexEventLine(now.AddSeconds(55), "task_complete", "live-1"));
+                codexMonitor.PollForTest(now.AddSeconds(56));
+                PetSnapshot doneCodex = codexMonitor.Read();
+                Assert(doneCodex.CodexTerminalEvent != null && doneCodex.LatestTerminalEvent != null &&
+                    doneCodex.CodexTerminalEvent.Provider == "codex" &&
+                    doneCodex.CodexTerminalEvent.State == "completed" &&
+                    doneCodex.CodexTerminalEvent.OccurredUtc == now.AddSeconds(55) &&
+                    doneCodex.CodexTerminalEvent.DurationSeconds == 45 &&
+                    doneCodex.CodexTerminalEvent.Sequence == 1 &&
+                    doneCodex.LatestTerminalEvent.Key == doneCodex.CodexTerminalEvent.Key &&
+                    !doneCodex.OldestActiveStartedUtc.HasValue && doneCodex.ActiveProvider == "",
+                    "live Codex completion emits CodexTerminalEvent and LatestTerminalEvent with exact duration and sequence");
+
+                string firstCodexKey = doneCodex.CodexTerminalEvent.Key;
+                codexMonitor.PollForTest(now.AddSeconds(65));
+                PetSnapshot afterTransient = codexMonitor.Read();
+                Assert(afterTransient.State == "idle" && afterTransient.CodexTerminalEvent != null &&
+                    afterTransient.CodexTerminalEvent.Key == firstCodexKey &&
+                    afterTransient.LatestTerminalEvent != null && afterTransient.LatestTerminalEvent.Key == firstCodexKey,
+                    "CodexTerminalEvent persists after visual transient expiry so delayed UI polls never miss a completion");
+
+                File.AppendAllText(codexFile,
+                    CodexEventLine(now.AddSeconds(70), "task_started", "live-2") +
+                    CodexEventLine(now.AddSeconds(92), "turn_aborted", "live-2"));
+                codexMonitor.PollForTest(now.AddSeconds(93));
+                PetSnapshot abortedCodex = codexMonitor.Read();
+                Assert(abortedCodex.CodexTerminalEvent != null &&
+                    abortedCodex.CodexTerminalEvent.State == "interrupted" &&
+                    abortedCodex.CodexTerminalEvent.DurationSeconds == 22 &&
+                    abortedCodex.CodexTerminalEvent.Sequence == 2 &&
+                    abortedCodex.CodexTerminalEvent.Key != firstCodexKey,
+                    "subsequent live Codex interruption advances Sequence and Key with accurate duration");
+            }
+
+            string geminiFile = TranscriptPath(geminiOnlyRoot, "gemini-parity-conv");
+            File.WriteAllText(geminiFile,
+                GeminiRecord(0, "USER_EXPLICIT", "USER_INPUT", "DONE", now.AddSeconds(-40), null) +
+                GeminiRecord(1, "MODEL", "PLANNER_RESPONSE", "DONE", now.AddSeconds(-20), null));
+            ProcessReading geminiProc = new ProcessReading { Running = true, StartedUtc = now.AddMinutes(-5), Source = "Gemini (Antigravity)" };
+            PetSnapshot idleCodex = new PetSnapshot { State = "idle", CodexRunning = false, ConnectionStatus = "waiting", Source = "Codex 本地日志", Detail = "等待 Codex 启动" };
+
+            using (GeminiMonitor geminiMonitor = new GeminiMonitor(geminiOnlyRoot, delegate { return geminiProc; }))
+            {
+                PetSnapshot baseline = ProviderSnapshotMerger.Merge(idleCodex, geminiMonitor.PollForTest(now), now);
+                Assert(baseline.GeminiTerminalEvent == null && baseline.LatestTerminalEvent == null &&
+                    baseline.GeminiActiveTasks == 0 && baseline.ActiveProvider == "" && !baseline.OldestActiveStartedUtc.HasValue,
+                    "historical Gemini replay emits no terminal event");
+
+                File.AppendAllText(geminiFile, GeminiRecord(2, "USER_EXPLICIT", "USER_INPUT", "DONE", now.AddSeconds(10), null));
+                PetSnapshot activeGemini = ProviderSnapshotMerger.Merge(idleCodex, geminiMonitor.PollForTest(now.AddSeconds(15)), now.AddSeconds(15));
+                Assert(activeGemini.GeminiActiveTasks == 1 && activeGemini.CodexActiveTasks == 0 &&
+                    activeGemini.ActiveProvider == "gemini" && activeGemini.OldestActiveStartedUtc == now.AddSeconds(10),
+                    "active Gemini task populates GeminiActiveTasks, ActiveProvider, and OldestActiveStartedUtc");
+
+                File.AppendAllText(geminiFile, GeminiRecord(3, "MODEL", "PLANNER_RESPONSE", "DONE", now.AddSeconds(47), null));
+                PetSnapshot completedGemini = ProviderSnapshotMerger.Merge(idleCodex, geminiMonitor.PollForTest(now.AddSeconds(48)), now.AddSeconds(48));
+                Assert(completedGemini.GeminiTerminalEvent != null && completedGemini.LatestTerminalEvent != null &&
+                    completedGemini.GeminiTerminalEvent.Provider == "gemini" &&
+                    completedGemini.GeminiTerminalEvent.State == "completed" &&
+                    completedGemini.GeminiTerminalEvent.OccurredUtc == now.AddSeconds(47) &&
+                    completedGemini.GeminiTerminalEvent.DurationSeconds == 37 &&
+                    completedGemini.GeminiTerminalEvent.Sequence == 1 &&
+                    completedGemini.LatestTerminalEvent.Key == completedGemini.GeminiTerminalEvent.Key,
+                    "live Gemini completion produces GeminiTerminalEvent and LatestTerminalEvent with exact duration and sequence");
+
+                string firstGeminiKey = completedGemini.GeminiTerminalEvent.Key;
+                PetSnapshot afterGeminiTransient = ProviderSnapshotMerger.Merge(idleCodex, geminiMonitor.PollForTest(now.AddSeconds(56)), now.AddSeconds(56));
+                Assert(afterGeminiTransient.State == "idle" && afterGeminiTransient.GeminiTerminalEvent != null &&
+                    afterGeminiTransient.GeminiTerminalEvent.Key == firstGeminiKey,
+                    "GeminiTerminalEvent persists after visual transient expiry");
+
+                File.AppendAllText(geminiFile,
+                    GeminiRecord(4, "USER_EXPLICIT", "USER_INPUT", "DONE", now.AddSeconds(60), null) +
+                    GeminiRecord(5, "MODEL", "PLANNER_RESPONSE", "CANCELLED", now.AddSeconds(78), null));
+                PetSnapshot cancelledGemini = ProviderSnapshotMerger.Merge(idleCodex, geminiMonitor.PollForTest(now.AddSeconds(79)), now.AddSeconds(79));
+                Assert(cancelledGemini.GeminiTerminalEvent != null &&
+                    cancelledGemini.GeminiTerminalEvent.State == "interrupted" &&
+                    cancelledGemini.GeminiTerminalEvent.OccurredUtc == now.AddSeconds(78) &&
+                    cancelledGemini.GeminiTerminalEvent.DurationSeconds == 18 &&
+                    cancelledGemini.GeminiTerminalEvent.Sequence == 2 &&
+                    cancelledGemini.GeminiTerminalEvent.Key != firstGeminiKey,
+                    "live Gemini cancellation emits interrupted event with exact duration and monotonic sequence");
+
+                string secondGeminiKey = cancelledGemini.GeminiTerminalEvent.Key;
+                File.AppendAllText(geminiFile,
+                    GeminiRecord(6, "USER_EXPLICIT", "USER_INPUT", "DONE", now.AddSeconds(90), null) +
+                    GeminiRecord(7, "SYSTEM", "ERROR_MESSAGE", "DONE", now.AddSeconds(105), null));
+                geminiMonitor.PollForTest(now.AddSeconds(120));
+                PetSnapshot stalledGemini = ProviderSnapshotMerger.Merge(idleCodex, geminiMonitor.PollForTest(now.AddSeconds(196)), now.AddSeconds(196));
+                Assert(stalledGemini.State == "interrupted" && stalledGemini.GeminiTerminalEvent != null &&
+                    stalledGemini.GeminiTerminalEvent.Provider == "gemini" &&
+                    stalledGemini.GeminiTerminalEvent.State == "interrupted" &&
+                    stalledGemini.GeminiTerminalEvent.OccurredUtc == now.AddSeconds(196) &&
+                    stalledGemini.GeminiTerminalEvent.DurationSeconds == 106 &&
+                    stalledGemini.GeminiTerminalEvent.Sequence == 3 &&
+                    stalledGemini.GeminiTerminalEvent.Key != secondGeminiKey &&
+                    stalledGemini.LatestTerminalEvent != null && stalledGemini.LatestTerminalEvent.Key == stalledGemini.GeminiTerminalEvent.Key,
+                    "live Gemini error-stall interruption emits interrupted event with duration from task start to settle time and monotonic sequence");
+            }
+
+            string codexFile1 = Path.Combine(bothCodexRoot, "rollout-a.jsonl");
+            string codexFile2 = Path.Combine(bothCodexRoot, "rollout-b.jsonl");
+            string bothGeminiFile = TranscriptPath(bothBrainRoot, "both-conv");
+            File.WriteAllText(codexFile1,
+                CodexMetadataLine() +
+                CodexEventLine(now.AddSeconds(-60), "task_started", "hist-c1") +
+                CodexEventLine(now.AddSeconds(-50), "task_complete", "hist-c1"));
+            File.WriteAllText(codexFile2,
+                CodexMetadataLine() +
+                CodexEventLine(now.AddSeconds(-60), "task_started", "hist-c2") +
+                CodexEventLine(now.AddSeconds(-50), "task_complete", "hist-c2"));
+            File.WriteAllText(bothGeminiFile,
+                GeminiRecord(0, "USER_EXPLICIT", "USER_INPUT", "DONE", now.AddSeconds(-60), null) +
+                GeminiRecord(1, "MODEL", "PLANNER_RESPONSE", "DONE", now.AddSeconds(-50), null));
+
+            GeminiMonitor integratedGemini = new GeminiMonitor(bothBrainRoot, delegate { return geminiProc; });
+            using (CodexMonitor integrated = new CodexMonitor(bothCodexRoot, delegate { return codexProc; }, false, null, false, integratedGemini))
+            {
+                integrated.PollForTest(now);
+                Assert(integrated.Read().CodexTerminalEvent == null && integrated.Read().GeminiTerminalEvent == null &&
+                    integrated.Read().LatestTerminalEvent == null,
+                    "integrated baseline starts with clean null terminal events");
+
+                File.AppendAllText(codexFile1, CodexEventLine(now.AddSeconds(10), "task_started", "c1"));
+                File.AppendAllText(bothGeminiFile, GeminiRecord(2, "USER_EXPLICIT", "USER_INPUT", "DONE", now.AddSeconds(15), null));
+                File.AppendAllText(codexFile2, CodexEventLine(now.AddSeconds(25), "task_started", "c2"));
+                integrated.PollForTest(now.AddSeconds(30));
+                PetSnapshot simultaneous = integrated.Read();
+                Assert(simultaneous.ActiveTasks == 3 && simultaneous.CodexActiveTasks == 2 &&
+                    simultaneous.GeminiActiveTasks == 1 && simultaneous.ActiveProvider == "both" &&
+                    simultaneous.OldestActiveStartedUtc == now.AddSeconds(10),
+                    "simultaneous Codex and Gemini tasks report per-provider counts, ActiveProvider both, and earliest active start");
+
+                File.AppendAllText(codexFile1, CodexEventLine(now.AddSeconds(35), "task_complete", "c1"));
+                integrated.PollForTest(now.AddSeconds(36));
+                PetSnapshot afterFirstCodex = integrated.Read();
+                Assert(afterFirstCodex.ActiveTasks == 2 && afterFirstCodex.CodexActiveTasks == 1 &&
+                    afterFirstCodex.GeminiActiveTasks == 1 && afterFirstCodex.ActiveProvider == "both" &&
+                    afterFirstCodex.OldestActiveStartedUtc == now.AddSeconds(15) &&
+                    afterFirstCodex.CodexTerminalEvent != null && afterFirstCodex.CodexTerminalEvent.DurationSeconds == 25 &&
+                    afterFirstCodex.CodexTerminalEvent.Sequence == 1 && afterFirstCodex.GeminiTerminalEvent == null &&
+                    afterFirstCodex.LatestTerminalEvent != null && afterFirstCodex.LatestTerminalEvent.Key == afterFirstCodex.CodexTerminalEvent.Key,
+                    "completing oldest Codex task advances OldestActiveStartedUtc to active Gemini task and records Codex completion");
+
+                File.AppendAllText(codexFile2, CodexEventLine(now.AddSeconds(37), "task_complete", "c2"));
+                File.AppendAllText(bothGeminiFile, GeminiRecord(3, "MODEL", "PLANNER_RESPONSE", "DONE", now.AddSeconds(38), null));
+                integrated.PollForTest(now.AddSeconds(40));
+                PetSnapshot interleavedDone = integrated.Read();
+                Assert(interleavedDone.ActiveTasks == 0 && interleavedDone.CodexActiveTasks == 0 &&
+                    interleavedDone.GeminiActiveTasks == 0 && interleavedDone.ActiveProvider == "" &&
+                    !interleavedDone.OldestActiveStartedUtc.HasValue,
+                    "completing remaining tasks clears active counts, ActiveProvider, and OldestActiveStartedUtc");
+                Assert(interleavedDone.CodexTerminalEvent != null && interleavedDone.GeminiTerminalEvent != null &&
+                    interleavedDone.CodexTerminalEvent.Provider == "codex" &&
+                    interleavedDone.CodexTerminalEvent.State == "completed" &&
+                    interleavedDone.CodexTerminalEvent.DurationSeconds == 12 &&
+                    interleavedDone.CodexTerminalEvent.Sequence == 2 &&
+                    interleavedDone.GeminiTerminalEvent.Provider == "gemini" &&
+                    interleavedDone.GeminiTerminalEvent.State == "completed" &&
+                    interleavedDone.GeminiTerminalEvent.DurationSeconds == 23 &&
+                    interleavedDone.GeminiTerminalEvent.Sequence == 1 &&
+                    interleavedDone.LatestTerminalEvent != null &&
+                    interleavedDone.LatestTerminalEvent.Key == interleavedDone.GeminiTerminalEvent.Key,
+                    "interleaved completions preserve BOTH CodexTerminalEvent and GeminiTerminalEvent without shadowing while setting LatestTerminalEvent to the later occurrence");
+            }
+
+            ProviderTaskEvent tieCodex = new ProviderTaskEvent("codex", "completed", now, 10, 1);
+            ProviderTaskEvent tieGemini = new ProviderTaskEvent("gemini", "completed", now, 12, 1);
+            PetSnapshot codexTieBase = new PetSnapshot
+            {
+                CodexRunning = true,
+                CodexTransientState = "completed",
+                CodexTransientAt = now,
+                CodexTransientUntil = now.AddSeconds(5),
+                CodexTerminalEvent = tieCodex,
+                LatestTerminalEvent = tieCodex
+            };
+            ProviderObservation geminiTieLaterTransient = new ProviderObservation
+            {
+                Running = true,
+                TransientState = "completed",
+                TransientAt = now,
+                TransientUntil = now.AddSeconds(6),
+                LastTerminalEvent = tieGemini
+            };
+            PetSnapshot mergedPreferGemini = ProviderSnapshotMerger.Merge(codexTieBase, geminiTieLaterTransient, now);
+            Assert(mergedPreferGemini.LatestTerminalEvent != null && mergedPreferGemini.LatestTerminalEvent.Key == tieGemini.Key &&
+                mergedPreferGemini.CodexTerminalEvent != null && mergedPreferGemini.CodexTerminalEvent.Key == tieCodex.Key,
+                "equal OccurredUtc prefers Gemini when termIsGemini is true while preserving both events");
+
+            ProviderObservation geminiTieEarlierTransient = new ProviderObservation
+            {
+                Running = true,
+                TransientState = "completed",
+                TransientAt = now,
+                TransientUntil = now.AddSeconds(4),
+                LastTerminalEvent = tieGemini
+            };
+            PetSnapshot mergedPreferCodex = ProviderSnapshotMerger.Merge(codexTieBase, geminiTieEarlierTransient, now);
+            Assert(mergedPreferCodex.LatestTerminalEvent != null && mergedPreferCodex.LatestTerminalEvent.Key == tieCodex.Key &&
+                mergedPreferCodex.GeminiTerminalEvent != null && mergedPreferCodex.GeminiTerminalEvent.Key == tieGemini.Key,
+                "equal OccurredUtc prefers Codex when termIsGemini is false while preserving both events");
+        }
+        finally
+        {
+            string absoluteFixture = Path.GetFullPath(fixtureRoot);
+            if (!absoluteFixture.StartsWith(fixtureParent.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("parity fixture cleanup escaped workspace");
+            Directory.Delete(absoluteFixture, true);
+        }
+    }
+
     public static int Main()
     {
         try
@@ -441,6 +705,7 @@ public static class GeminiTelemetryTests
             ParserAndStateMachineTests(now);
             MonitorLifecycleTests(now);
             MergerAndIntegrationTests(now);
+            TaskEventAndDurationParityTests(now);
             Console.WriteLine("PASS " + tests + " gemini telemetry assertions");
             return 0;
         }

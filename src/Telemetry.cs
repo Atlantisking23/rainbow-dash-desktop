@@ -11,6 +11,41 @@ using System.Web.Script.Serialization;
 
 namespace RainbowDashDesktop
 {
+    public sealed class ProviderTaskEvent
+    {
+        public readonly string Provider;
+        public readonly string State;
+        public readonly DateTime OccurredUtc;
+        public readonly int DurationSeconds;
+        public readonly long Sequence;
+
+        public ProviderTaskEvent(string provider, string state, DateTime occurredUtc, int durationSeconds, long sequence)
+        {
+            Provider = provider ?? "";
+            State = state ?? "";
+            OccurredUtc = occurredUtc;
+            DurationSeconds = durationSeconds < 0 ? 0 : durationSeconds > 86400 ? 86400 : durationSeconds;
+            Sequence = sequence;
+        }
+
+        public string Key
+        {
+            get
+            {
+                return Provider + ":" + Sequence.ToString(CultureInfo.InvariantCulture) + ":" + OccurredUtc.Ticks.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        internal static int ClampDurationSeconds(DateTime startUtc, DateTime endUtc)
+        {
+            if (startUtc == DateTime.MinValue || endUtc <= startUtc) return 0;
+            long seconds = (endUtc - startUtc).Ticks / TimeSpan.TicksPerSecond;
+            if (seconds <= 0) return 0;
+            if (seconds >= 86400) return 86400;
+            return (int)seconds;
+        }
+    }
+
     public class PetSnapshot
     {
         public string State = "idle", Source = "", Detail = "";
@@ -18,12 +53,20 @@ namespace RainbowDashDesktop
         public DateTime? FiveHourResetUtc, WeekResetUtc, QuotaUpdatedUtc;
         public bool CodexRunning;
         public int ActiveTasks;
+        public int CodexActiveTasks;
+        public int GeminiActiveTasks;
+        public string ActiveProvider = "";
+        public DateTime? OldestActiveStartedUtc;
+        public ProviderTaskEvent CodexTerminalEvent;
+        public ProviderTaskEvent GeminiTerminalEvent;
+        public ProviderTaskEvent LatestTerminalEvent;
         public int SessionCount;
         public string ConnectionStatus = "waiting", ProcessSource = "", LastReadFailure = "";
         public DateTime? LastObservedUtc, LastReadFailureUtc;
         public string QuotaSource = "", QuotaStatus = "unavailable", QuotaLastFailure = "";
         public DateTime? QuotaLastAttemptUtc;
         internal DateTime CodexLatestStartedUtc = DateTime.MinValue;
+        internal DateTime CodexOldestStartedUtc = DateTime.MinValue;
         internal string CodexTransientState;
         internal DateTime CodexTransientUntil = DateTime.MinValue;
         internal DateTime CodexTransientAt = DateTime.MinValue;
@@ -68,6 +111,8 @@ namespace RainbowDashDesktop
         private bool firstPoll = true;
         private string transientState;
         private DateTime transientUntil, transientAt;
+        private long terminalSequence;
+        private ProviderTaskEvent lastTerminalEvent;
         private const int TailBytes = 2 * 1024 * 1024;
 
         private static string DefaultSessionRoot()
@@ -198,7 +243,14 @@ namespace RainbowDashDesktop
             }
             List<SessionTrack> active = sessions.Values.Where(s => s.IsUser && s.Active).ToList();
             PetSnapshot current = Compose(active, running, transientState, transientUntil, now);
+            current.CodexActiveTasks = active.Count;
+            current.GeminiActiveTasks = 0;
+            current.ActiveProvider = active.Count > 0 ? "codex" : "";
             current.CodexLatestStartedUtc = active.Count > 0 ? active.Max(s => s.StartedUtc) : DateTime.MinValue;
+            current.CodexOldestStartedUtc = active.Count > 0 ? active.Min(s => s.StartedUtc) : DateTime.MinValue;
+            current.OldestActiveStartedUtc = active.Count > 0 ? (DateTime?)current.CodexOldestStartedUtc : null;
+            current.CodexTerminalEvent = lastTerminalEvent;
+            current.LatestTerminalEvent = lastTerminalEvent;
             current.CodexTransientState = transientState;
             current.CodexTransientUntil = transientUntil;
             current.CodexTransientAt = transientAt;
@@ -547,6 +599,7 @@ namespace RainbowDashDesktop
                     session.Active = false;
                     session.ActiveTurn = session.LastTerminalTurn = null;
                     session.StartedUtc = session.LastEventUtc = DateTime.MinValue;
+                    session.LastTerminalDurationSeconds = 0;
                     session.Historical = true;
                     session.Baseline = true;
                     session.ReplayRequested = false;
@@ -612,6 +665,8 @@ namespace RainbowDashDesktop
                 transientAt = timestamp;
                 transientState = terminal;
                 transientUntil = now.AddSeconds(terminal == "interrupted" ? 8 : 6);
+                terminalSequence++;
+                lastTerminalEvent = new ProviderTaskEvent("codex", terminal, timestamp, session.LastTerminalDurationSeconds, terminalSequence);
             }
         }
 
@@ -691,6 +746,7 @@ namespace RainbowDashDesktop
         internal long Position;
         internal byte[] Partial = new byte[0];
         internal DateTime StartedUtc, LastEventUtc;
+        internal int LastTerminalDurationSeconds;
         internal bool CanPrune(DateTime now) { return !Baseline && !Active && LastEventUtc < now.AddDays(-7); }
 
         internal string Apply(Dictionary<string, object> payload, DateTime timestamp)
@@ -706,7 +762,8 @@ namespace RainbowDashDesktop
                 LastTerminalTurn = turn;
                 // Never let a delayed terminal for another turn stop the current turn.
                 if (!String.IsNullOrEmpty(ActiveTurn) && !String.IsNullOrEmpty(turn) && ActiveTurn != turn) return null;
-                Active = false; ActiveTurn = null;
+                LastTerminalDurationSeconds = ProviderTaskEvent.ClampDurationSeconds(StartedUtc, timestamp);
+                Active = false; ActiveTurn = null; StartedUtc = DateTime.MinValue;
                 return kind == "turn_aborted" ? "interrupted" : "completed";
             }
             else if (kind == "item_completed" && !Active && !String.IsNullOrEmpty(turn) && turn != LastTerminalTurn)
