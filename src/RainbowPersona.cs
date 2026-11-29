@@ -21,7 +21,25 @@ namespace RainbowDashDesktop
         DefiantRetry,
         QuickVictory,
         BigVictory,
-        TankNap
+        TankNap,
+        GreetingMorning,
+        GreetingAfternoon,
+        GreetingEvening,
+        GreetingLateNight,
+        ReturnBrief,
+        ReturnLong,
+        Brohoof,
+        LoyaltyComfort,
+        MidTaskCheckIn,
+        QuotaLow,
+        QuotaFull,
+        HeadPetTsundere,
+        BreakReminder,
+        FocusSprintStart,
+        FocusSprintComplete,
+        AppleCider,
+        ComplimentCool,
+        MilestoneUnlocked
     }
 
     internal sealed class RainbowLineSpec
@@ -88,7 +106,74 @@ namespace RainbowDashDesktop
                 "硬仗拿下！我就说交给我准没错！",
                 "搞定收工，今天也是最酷的！") },
             { RainbowCue.TankNap, new RainbowLineSpec(2, 3400, 60000,
-                "呼……坦克，别飞太远……") }
+                "呼……坦克，别飞太远……") },
+            { RainbowCue.GreetingMorning, new RainbowLineSpec(2, 3200, 15000,
+                "早安！今天的云我一早全清干净啦！",
+                "早上好，今天也飞出最酷的节奏！",
+                "起得够早嘛，全速开工正合适！") },
+            { RainbowCue.GreetingAfternoon, new RainbowLineSpec(2, 3000, 15000,
+                "下午好！阳光正好，继续稳稳冲刺！",
+                "午后别犯困，我在云头帮你盯梢呢！",
+                "下午场开飞，状态照样酷上 20%！") },
+            { RainbowCue.GreetingEvening, new RainbowLineSpec(2, 3200, 15000,
+                "傍晚好，今天也并肩飞了不少好活！",
+                "晚霞配尾迹最帅了，收尾交给我吧！",
+                "天快黑了，再拿下一程就去歇歇！") },
+            { RainbowCue.GreetingLateNight, new RainbowLineSpec(2, 3400, 15000,
+                "这么晚还在冲？行吧，我陪你飞到底！",
+                "夜航模式开启，但记得早点休息哦！",
+                "哼，熬夜可别垮掉，有我守着你呢！") },
+            { RainbowCue.ReturnBrief, new RainbowLineSpec(2, 3000, 10000,
+                "回来啦？我一直在云上帮你盯梢呢！",
+                "嘿，刚歇了会儿？准备好再起飞没！",
+                "哟，你回来得刚好，我翅膀正热着！") },
+            { RainbowCue.ReturnLong, new RainbowLineSpec(3, 3400, 12000,
+                "喂，可算回来了！我巡航好几圈啦！",
+                "才不是等你呢……只是刚好路过云端！",
+                "欢迎回来，搭档！今天准备怎么冲？") },
+            { RainbowCue.Brohoof, new RainbowLineSpec(4, 3000, 3000,
+                "碰蹄！咱俩配合就是小马谷最强！",
+                "啪！这记碰蹄酷上 20%！",
+                "漂亮！击个蹄，下一单照样拿下！") },
+            { RainbowCue.LoyaltyComfort, new RainbowLineSpec(4, 3600, 8000,
+                "连着卡壳又怎样？我永远站你这边！",
+                "别垂头丧气，喘口气咱俩重新起飞！",
+                "我可是忠诚元素，绝不丢下你不管！") },
+            { RainbowCue.MidTaskCheckIn, new RainbowLineSpec(2, 3200, 15000,
+                "还在全速跑着呢，我一直在旁边盯梢！",
+                "这单够硬核，稳住节奏我在给你护航！",
+                "别急，高空巡航中，一有动静我叫你！") },
+            { RainbowCue.QuotaLow, new RainbowLineSpec(3, 3400, 20000,
+                "嘿，额度快见底了，留点体力给硬活！",
+                "能量条亮黄灯啦，稳着飞别一口气烧空！") },
+            { RainbowCue.QuotaFull, new RainbowLineSpec(3, 3200, 20000,
+                "满血复活！额度满格，随时全速起飞！",
+                "能量条满啦，这波肯定飞出音速彩虹！") },
+            { RainbowCue.HeadPetTsundere, new RainbowLineSpec(3, 3200, 4500,
+                "哼……就准你摸一下，别弄乱发型啊！",
+                "喂，闪电飞马哪能随便顺毛……还行吧。",
+                "才不是喜欢被摸呢！……算了，看在搭档份上。") },
+            { RainbowCue.BreakReminder, new RainbowLineSpec(3, 3600, 20000,
+                "连续冲好久啦！起来伸个懒腰喝口水！",
+                "王牌飞马也懂进站休整，歇两分钟再飞！",
+                "护眼休息时间到！走动一下状态更稳！") },
+            { RainbowCue.FocusSprintStart, new RainbowLineSpec(3, 3200, 5000,
+                "专注冲刺开始！这波咱俩全速锁死目标！",
+                "计时启动，看咱俩一鼓作气飞完这程！") },
+            { RainbowCue.FocusSprintComplete, new RainbowLineSpec(5, 3800, 4500,
+                "专注冲刺完美收官！这波简直酷毙了！",
+                "时间到！全程在线，来记碰蹄庆祝吧！") },
+            { RainbowCue.AppleCider, new RainbowLineSpec(4, 3200, 4500,
+                "苹果西打！你简直太懂我了，咕咚咕咚！",
+                "啊哈！甜苹果园的西打最棒了，谢谢搭档！",
+                "这杯西打让我立刻酷上 20%！") },
+            { RainbowCue.ComplimentCool, new RainbowLineSpec(4, 3200, 4500,
+                "那当然！我可是小马谷最酷的飞马！",
+                "哼哼，算你有眼光，再来夸两句也行！",
+                "被你这么一说……嘿嘿，翅膀都轻快啦！") },
+            { RainbowCue.MilestoneUnlocked, new RainbowLineSpec(5, 4000, 3500,
+                "新勋章到手！咱俩真是绝佳搭档！",
+                "解锁新成就！闪电飞马队都得佩服！") }
         };
 
         public static RainbowLineSpec Get(RainbowCue cue)
@@ -124,6 +209,16 @@ namespace RainbowDashDesktop
 
         public bool Trigger(RainbowCue cue, long nowMs, bool enabled)
         {
+            return TriggerInternal(cue, null, nowMs, enabled);
+        }
+
+        public bool TriggerCustom(RainbowCue cue, string customText, long nowMs, bool enabled)
+        {
+            return TriggerInternal(cue, customText, nowMs, enabled);
+        }
+
+        private bool TriggerInternal(RainbowCue cue, string customText, long nowMs, bool enabled)
+        {
             long now = Clock(nowMs);
             if (!enabled || cue == RainbowCue.None) return false;
             RainbowLineSpec spec = RainbowLineCatalog.Get(cue);
@@ -146,10 +241,18 @@ namespace RainbowDashDesktop
                 return false;
             }
 
-            int index;
-            cueRotation.TryGetValue(cue, out index);
-            string line = spec.Lines[index % spec.Lines.Length];
-            cueRotation[cue] = (index + 1) % spec.Lines.Length;
+            string line;
+            if (!String.IsNullOrWhiteSpace(customText))
+            {
+                line = customText.Trim();
+            }
+            else
+            {
+                int index;
+                cueRotation.TryGetValue(cue, out index);
+                line = spec.Lines[index % spec.Lines.Length];
+                cueRotation[cue] = (index + 1) % spec.Lines.Length;
+            }
 
             ActiveCue = cue;
             Text = line;
