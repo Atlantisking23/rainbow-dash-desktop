@@ -184,11 +184,17 @@ namespace RainbowDashDesktop
             else if (decision.UseFeathers && shownState == "idle" && enhancedArt.Has("preen"))
                 BeginPetTouch(PetTouchReaction.Feathers, now);
             else if (decision.UseReadingGaze && shownState == "working" && enhancedArt.Has("gaze-working"))
+            {
                 BeginPetTouch(PetTouchReaction.ReadingPeek, now);
+                if (pressedPetPart == PetTouchPart.Book) PlayCompanionSound(CompanionSoundCue.PageTurn);
+            }
             else if (decision.UseBlink && shownState == "idle" && restArt.Has("awake-idle"))
                 BeginPetTouch(PetTouchReaction.AwakeBlink, now);
             else if (decision.UseBlink && shownState == "working" && playback.VisualState == "working" && playback.CanStartQuietOverlay(now))
+            {
                 BeginPetTouch(PetTouchReaction.ReadingBlink, now);
+                if (pressedPetPart == PetTouchPart.Book) PlayCompanionSound(CompanionSoundCue.PageTurn);
+            }
             return true;
         }
 
@@ -207,6 +213,7 @@ namespace RainbowDashDesktop
         {
             petTouchReaction = PetTouchReaction.None;
             petGreetingExpires = 0;
+            pendingReturnGreetingCue = RainbowCue.None;
         }
 
         private bool TryGetPetTouchFrame(long now, out BitmapSource source, out string family, out bool mirror)
@@ -286,6 +293,7 @@ namespace RainbowDashDesktop
                     bool returned = petHasInputSample && idleMs < 5000 && inputGap >= PetAwayThresholdMs && inputGap <= Int32.MaxValue;
                     petLastInputTick = inputTick;
                     petHasInputSample = true;
+                    OnCompanionInputSample(idleMs, inputGap, returned, now);
                     if (returned && now >= nextPetGreeting && CanGreetPetReturn())
                     {
                         petGreetingExpires = now + 2800;
@@ -300,12 +308,19 @@ namespace RainbowDashDesktop
             if (now >= petGreetingExpires || !CanGreetPetReturn())
             {
                 petGreetingExpires = 0;
+                pendingReturnGreetingCue = RainbowCue.None;
                 return;
             }
             if (rest.Stage != RestStage.Awake || wakeVisualHoldState != null || playback.VisualState != "idle") return;
             petGreetingExpires = 0;
             nextPetGreeting = now + PetGreetingCooldownMs;
             BeginPetTouch(PetTouchReaction.Greeting, now);
+            if (pendingReturnGreetingCue != RainbowCue.None)
+            {
+                RainbowCue returnCue = pendingReturnGreetingCue;
+                pendingReturnGreetingCue = RainbowCue.None;
+                TriggerRainbowCue(returnCue, now);
+            }
         }
 
         private bool CanGreetPetReturn()

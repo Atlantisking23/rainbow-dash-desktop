@@ -604,10 +604,14 @@ namespace RainbowDashDesktop
                 return;
             }
 
+            bool handledByCompanion = !demo && !smokeTest && lastSnapshot != null &&
+                (lastSnapshot.CodexTerminalEvent != null || lastSnapshot.GeminiTerminalEvent != null);
+
             if (state == "completed" && previousState == "working")
             {
                 long duration = workingStartedAtMs >= 0 ? Math.Max(0, now - workingStartedAtMs) : 30000;
                 workingStartedAtMs = -1;
+                if (handledByCompanion) return;
                 if (duration <= 15000)
                 {
                     TriggerRainbowCue(RainbowCue.QuickVictory, now);
@@ -627,6 +631,7 @@ namespace RainbowDashDesktop
             {
                 bool wasWorking = previousState == "working";
                 workingStartedAtMs = -1;
+                if (handledByCompanion) return;
                 TriggerRainbowCue(wasWorking ? RainbowCue.EggheadCaught : RainbowCue.DefiantRetry, now);
             }
             else if (state == "error")
@@ -647,6 +652,7 @@ namespace RainbowDashDesktop
         private void ClearRainbowOverlaysForDock(long now)
         {
             rainbowBubble.Clear();
+            ClearCompanionParticles();
             sprintDynamics.EndDrag(now);
             AdvanceRainbowEffects(now);
         }
@@ -668,6 +674,7 @@ namespace RainbowDashDesktop
                 rainbowFx.BackCanvas.Visibility = Visibility.Collapsed;
                 rainbowFx.FrontCanvas.Visibility = Visibility.Collapsed;
                 rainbowFx.SyncPlacement(this, settings.Scale, false);
+                ClearCompanionParticles();
                 burstCanvas.Visibility = Visibility.Collapsed;
                 speechBubble.Visibility = Visibility.Collapsed;
                 attitudeTranslate.X = 0;
@@ -718,7 +725,8 @@ namespace RainbowDashDesktop
                 rainbowBubble.Trigger(tank.EmittedCue, now, settings.CharacterLines && !focus.IsActive);
 
             RenderTank(tank);
-            burstCanvas.Visibility = tank.Visible ? Visibility.Visible : Visibility.Collapsed;
+            bool particlesActive = AdvanceCompanionParticles(now, reduced || ReduceMotionEnabled || focus.IsActive);
+            burstCanvas.Visibility = (tank.Visible || particlesActive) ? Visibility.Visible : Visibility.Collapsed;
 
             bool bubbleEligible = settings.CharacterLines && !focus.IsActive;
             RainbowBubbleFrame bubble = rainbowBubble.Sample(now, bubbleEligible, reduced);
@@ -736,7 +744,7 @@ namespace RainbowDashDesktop
 
             bool bubbleFading = rainbowBubble.IsFading(now, bubbleEligible, reduced);
             bool tankAnimating = tank.Visible && !reduced;
-            hasActiveRainbowVisuals = !reduced && (sprint.Active || pose.Active || bubbleFading || tankAnimating);
+            hasActiveRainbowVisuals = !reduced && (sprint.Active || pose.Active || bubbleFading || tankAnimating || particlesActive);
         }
 
         private static Brush BuildContrailFadeBrush(Color baseColor, bool facesRight)

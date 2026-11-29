@@ -719,6 +719,7 @@ namespace RainbowDashDesktop
             stage.Children.Add(quotaRing.Root);
             quotaRing.Update(new PetSnapshot(), demo, false);
             InitializeRainbowEffects();
+            InitializeCompanionUi();
 
             edgeCanvas = new Canvas { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
             root.Children.Add(edgeCanvas);
@@ -877,6 +878,12 @@ namespace RainbowDashDesktop
                 string state = String.IsNullOrEmpty(snapshot.State) ? "idle" : snapshot.State.ToLowerInvariant();
                 if (!clips.ContainsKey(state)) state = "idle";
                 ObserveRestTask(state, snapshot.ActiveTasks, interactionClock.ElapsedMilliseconds);
+                long companionNow = interactionClock.ElapsedMilliseconds;
+                if (!demo && !smokeTest && previewPath == null && snapshot != null)
+                {
+                    ObserveCompanionSnapshot(snapshot, companionNow);
+                    AdvanceFocusSprint(companionNow);
+                }
                 if (manualState != null && DateTime.UtcNow < manualUntil) state = manualState;
                 else { manualState = null; manualInteraction = false; }
                 ApplyState(state);
@@ -890,6 +897,10 @@ namespace RainbowDashDesktop
                     statusPill.ToolTip = statusPill.ToolTip + "\n" + health;
                 }
                 if (manualState != null) statusPill.ToolTip = (manualInteraction ? "轻点互动" : "动画预览") + " · 稍后自动恢复\n" + StateLabel(state);
+                if (focusSprint.IsRunning)
+                    statusPill.ToolTip = statusPill.ToolTip + "\n" + focusSprint.FormatStatusLabel(companionNow) + " · 专注冲刺中";
+                if (taskRituals.IsBrohoofWindowActive(companionNow))
+                    statusPill.ToolTip = statusPill.ToolTip + "\n点击云宝碰蹄庆祝！";
                 UpdateStatusText(snapshot);
                 UpdateRenderCadence();
             }
@@ -1381,7 +1392,7 @@ namespace RainbowDashDesktop
             else if (manualState != null && manualInteraction) label = "云宝来啦";
             else if (EffectiveRestPreview == "awake") label = "清醒待机";
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "idle")
-                label = DateTime.UtcNow < hoverTextUntil ? "云宝在这儿" : "清醒待机";
+                label = DateTime.UtcNow < hoverTextUntil ? "云宝在这儿" : focusSprint.IsRunning ? focusSprint.FormatStatusLabel(interactionClock.ElapsedMilliseconds) : "清醒待机";
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "working" && snapshot != null && snapshot.ActiveTasks > 1)
                 label = "正在处理 · " + snapshot.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个任务";
             if (statusText.Text != label) statusText.Text = label;
@@ -1441,6 +1452,7 @@ namespace RainbowDashDesktop
             if (!clicked) return;
             if (pressWokePet || rest.Stage != RestStage.Awake)
             { pressWokePet = false; NotifyRestInteraction(RestAttentionKind.Click); e.Handled = true; return; }
+            if (TryHandleBrohoofClick(interactionClock.ElapsedMilliseconds)) { e.Handled = true; return; }
             if (TryPlayPetTouch()) { e.Handled = true; return; }
             AnimationClip receipt;
             if (clips.TryGetValue("received", out receipt))
@@ -1496,7 +1508,11 @@ namespace RainbowDashDesktop
                     if (EdgeDockGeometry.TryFindDock(VisiblePetBounds(), lastPointerPosition, GetEdgeMonitors(), out target, settings.Scale))
                     { EnterDock(target, true); docked = true; }
                 }
-                if (!docked) ClampToScreen();
+                if (!docked)
+                {
+                    ClampToScreen();
+                    if (!closing && !ReduceMotionEnabled) PlayDragReleaseSettle();
+                }
                 SaveSettings();
                 if (!closing) Poll();
             }
@@ -1737,9 +1753,11 @@ namespace RainbowDashDesktop
                     manualState == null && (shownState == "idle" || shownState == "working");
                 if (eligible && shownState == "working" && gazeFrame < 0) eligible = playback.CanStartQuietOverlay(now);
                 gazeFrame = gaze.Sample(eligible, distance, global.X - (area.Left + area.Width / 2), now);
+                ObserveHeadPetting(point, now);
             }
             AdvanceRestState(now);
             ObservePetReturn(now);
+            if (!demo && !smokeTest) AdvanceFocusSprint(now);
             bool quietIdle = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" && EffectiveRestPreview == null && settings.PersonalityActions && !IsDocked && !focus.IsActive && !drag.IsPressed && manualState == null && shownState == "idle";
             string action = personality.Sample(quietIdle, now);
             if (action != null && !enhancedAction.Active && gazeFrame < 0) StartEnhancedAction(action, false);
@@ -1940,6 +1958,10 @@ namespace RainbowDashDesktop
             personalityMenu.Items.Add(new Separator()); personalityMenu.Items.Add(lowFrequency); menu.Items.Add(personalityMenu);
             menu.Items.Add(BuildPatrolMenu());
             menu.Items.Add(BuildRainbowPersonaMenu());
+            menu.Items.Add(BuildCompanionInteractMenu());
+            menu.Items.Add(BuildFocusSprintMenu());
+            menu.Items.Add(BuildCompanionSummaryMenuItem());
+            menu.Items.Add(BuildCompanionCareMenu());
             AddPetControlMenuItems(menu);
             MenuItem sleepDelay = new MenuItem { Header = "多久后睡觉" };
             foreach (int item in new int[] { 3, 5, 10, 0 })
@@ -2045,6 +2067,7 @@ namespace RainbowDashDesktop
                 menu.Items.Add("显示云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Restore)); });
                 menu.Items.Add("展开云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Restore)); });
                 menu.Items.Add("查看额度详情", null, delegate { Dispatcher.BeginInvoke(new Action(OpenQuotaDetails)); });
+                menu.Items.Add("查看今日陪伴与战报", null, delegate { Dispatcher.BeginInvoke(new Action(OpenCompanionSummary)); });
                 menu.Items.Add("刷新额度", null, delegate { Dispatcher.BeginInvoke(new Action(RefreshQuota)); });
                 Forms.ToolStripMenuItem focusItem = new Forms.ToolStripMenuItem("专注模式") { Checked = settings.ManualFocus, CheckOnClick = true };
                 focusItem.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate { SetManualFocus(focusItem.Checked); })); };
@@ -2415,6 +2438,8 @@ namespace RainbowDashDesktop
                         if (Double.IsInfinity(loaded.Top)) loaded.Top = Double.NaN;
                         if (loaded.SleepDelayMinutes != 0 && loaded.SleepDelayMinutes != 3 && loaded.SleepDelayMinutes != 5 && loaded.SleepDelayMinutes != 10)
                             loaded.SleepDelayMinutes = 5;
+                        if (loaded.BreakReminderMinutes != 0 && loaded.BreakReminderMinutes != 45 && loaded.BreakReminderMinutes != 60 && loaded.BreakReminderMinutes != 90)
+                            loaded.BreakReminderMinutes = 60;
                         return loaded;
                     }
                 }
@@ -2456,6 +2481,7 @@ namespace RainbowDashDesktop
             DisposeRainbowFx();
             UnregisterVisibilityShortcut();
             CloseQuotaDetails();
+            DisposeCompanionUi();
             if (pollTimer != null) pollTimer.Stop();
             if (interactionTimer != null) interactionTimer.Stop();
             try { DesktopInterop.SetClickThrough(new WindowInteropHelper(this).Handle, false); } catch { }

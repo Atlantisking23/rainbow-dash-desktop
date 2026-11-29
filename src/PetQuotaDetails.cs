@@ -67,6 +67,7 @@ namespace RainbowDashDesktop
                 string status = DateTime.UtcNow < refreshFeedbackUntil ? "正在刷新额度…" : QuotaStatusLabel(snapshot);
                 if (!String.IsNullOrEmpty(status)) summary += "\n" + status;
             }
+            summary += "\n\n云宝：" + TaskRitualTracker.QuotaFlavorLine(snapshot.FiveHourRemaining, snapshot.WeekRemaining);
             if (quotaDetailsText.Text == summary) return;
             quotaDetailsText.Text = summary;
             AutomationProperties.SetName(quotaDetailsText, summary);
