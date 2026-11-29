@@ -50,19 +50,13 @@ PNG是实际播放资源，保留平滑透明边缘。GIF仅为预览与兼容�
 
 0.6秒滑入是程序中的窗口位置/尺寸缓动、松手冲刺姿态淡出及新停靠姿态淡入。GIF是放大后的表情演示，并非真实鼠标操作录像，也不是逐帧手绘滑入动作的证明。角色及节目权利仍归相关权利人。
 
-## 技术参考
-
 ## 2026-10-26 六项互动与动画增补
 
 内置 image_gen 新绘十张1536×1024、3列2行动作源图，共60个新关键姿态，作为 `assets/enhanced/` 的运行素材。包括三种方向的收边，合书、停页，甩刘海、整理羽毛、抱臂，以及待机和阅读的目光回应。源图参考当前已审核角色和现有阅读模型，并非提取的原剧透明帧。
 
-源图的半透明暗晕经标准matte组装处理：以alpha≥200主体种子加2像素原始抗锯齿邻域提取，去掉生成背景暗晕，不重绘内部RGB；同一组共用缩放，只作整数平移及方向归一。阅读动作注册到原阅读画布云底，站立动作注册到后蹄地面。两组目光整体镜像，抱臂坐姿的指定两格作整帧方向归一。全部具体映射、源图与帧SHA、提示词、目标框均记录在 `assets/enhanced/manifest.json`，参考组装工具与测试源码也随包保留。
+源图的半透明暗晕经标准matte组装处理：以alpha≥200主体种子加2像素原始抗锯齿邻域提取，去掉生成背景暗晕，不重绘内部RGB；同一组共用缩放，只作整数平移及方向归一。阅读动作注册到原阅读画布云底，站立动作注册到后蹄地面。两组目光整体镜像，抱臂坐姿的指定两格作整帧方向归一。源图、提示词及相关映射见 [增强动作素材清单](assets/enhanced/manifest.json)。
 
 600毫秒进出边缘结合新原画、固定比例裁切和窗口位置/尺寸缓动，末端与原探头衔接；正常动作加入120毫秒交叉淡入淡出，停留长短按动作设置。GIF只为关键姿态素材演示，不代表真实鼠标或全屏录像；全屏判断和透明点穿以程序回归结果为准。
-
-原生透明点穿参考微软 [Window Features](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features) 与 [WM_NCHITTEST](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-nchittest)：分层窗口动态使用WS_EX_TRANSPARENT，不能仅依赖同线程的HTTRANSPARENT。样式变更仅限桌宠自身窗口。
-
-本机额度与任务兼容性接入参考 [Codex App Server文档](https://learn.chatgpt.com/docs/app-server)。此次修改保留原有本地会话元数据读取逻辑，不访问账号令牌。
 
 ## 清醒待机与睡眠衔接 · 2026-10-28
 
@@ -77,3 +71,10 @@ PNG是实际播放资源，保留平滑透明边缘。GIF仅为预览与兼容�
 根据最新要求，清醒待机改为自然站立，脚下无云。使用内置 imagegen 编辑清醒六格图，并重新制作从无云站姿到云上卧睡、以及醒来起身后云朵退去的两套过渡图。参考现有接单站姿与原云上睡眠图，统一清醒体量、蹄底与角色样式；源图、完整提示词及处理记录保留在 assets/rest/source/ 与版本3的manifest中。
 
 新清醒基准000同时用作入睡000、醒来005；原睡眠000继续用作入睡005与醒来000，四处接缝精确复用。运行仍为18个rest文件，包含14张新处理画面与4处端点复制，合计15种图像；原睡眠6帧呼吸继续使用。当前预览为无云清醒站姿；此前站云设计与提示词保留在历史备份中。
+
+## 技术参考
+
+- 桌宠透明区域通过分层窗口样式 `WS_EX_TRANSPARENT` 实现点穿。[Window Features](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features) · [WM_NCHITTEST](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-nchittest)
+- 实时额度经本机官方 Codex CLI 调用 `account/rateLimits/read`。[Codex App Server 文档](https://learn.chatgpt.com/docs/app-server)
+- 桌宠进程使用 WPF 软件渲染以规避曾观察到的渲染线程故障。[WPF 渲染线程故障说明](https://learn.microsoft.com/en-us/troubleshoot/developer/dotnet/framework/general/wpf-render-thread-failures) · [ProcessRenderMode](https://learn.microsoft.com/en-us/dotnet/api/system.windows.media.renderoptions.processrendermode)
+- `assets/source/` 下两个以 `assembly-script-reference.py` 结尾的脚本记录早期帧提取和组装方法，使用制作时的素材暂存目录。当前桌宠用 `build.ps1` 构建。

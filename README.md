@@ -2,9 +2,9 @@
 
 一款 Windows 桌宠。云宝会随着本机 Codex 和 Gemini（Antigravity）的任务进度点头、翻书和庆祝，空闲时会在云上小憩。小圆环显示 Codex 五小时和一周的剩余额度。
 
-[更新记录](CHANGELOG.md)
+[使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [验证记录](docs/验证记录.md) · [素材来源](CREDITS.md)
 
-![云宝桌宠动画演示](docs/animation-preview.gif)
+![云宝基础任务与休息动作演示](docs/animation-preview.gif)
 
 ## 功能
 
@@ -69,10 +69,10 @@ Codex 或 Gemini 完成任务后，6 秒内点击云宝就能碰蹄庆祝。平�
 
 双圆环显示 Codex 额度，外圈是五小时剩余，内圈是一周剩余。额度详情会显示云宝对当前额度的一句点评。实时刷新需要本机的官方 Codex CLI 已登录，由 CLI 处理认证和查询。查询暂时失败时，桌宠会尝试用仍有效的本机额度记录。缺少有效记录时，额度显示为「未知」。
 
-偏好设置保存在 `%LOCALAPPDATA%\RainbowDashDesktop`。更多操作见 [使用说明](使用说明.md)。
+偏好设置保存在 `%LOCALAPPDATA%\RainbowDashDesktop`。登录自启、边缘停靠和额度故障处理见 [使用说明](docs/使用说明.md)。
 
 ## 开发与素材
 
-`src/` 包含 C# 源码，`assets/` 包含动画帧、配置和制作记录，`tests/` 包含回归检查。在仓库根目录运行 `.\tests\run-tests.ps1`，各版验证结果见 [验证记录](验证记录.md)。
+`src/` 包含 C# 源码，`assets/` 包含动画帧、配置和制作记录，`tests/` 包含回归检查，`docs/` 包含使用说明和预览。在仓库根目录运行 `.\tests\run-tests.ps1`，各版验证结果见 [验证记录](docs/验证记录.md)。
 
 本项目为非官方同人桌宠。Rainbow Dash（云宝）及《My Little Pony》的相关权利归 Hasbro 及相应权利人。动画制作过程与参考来源见 [CREDITS](CREDITS.md)。
