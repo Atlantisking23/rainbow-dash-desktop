@@ -592,7 +592,7 @@ namespace RainbowDashDesktop
             if (previewPath != null || smokeTest || previewRest != null || previewTank) settings = new UiSettings();
             rest.Configure(settings.SleepDelayMinutes * 60000L, interactionClock.ElapsedMilliseconds);
 
-            Title = "云宝 · Codex / Gemini 桌宠";
+            Title = "云宝 · Codex / Gemini / DeepSeek 桌宠";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             AllowsTransparency = true;
@@ -2039,7 +2039,7 @@ namespace RainbowDashDesktop
         {
             try
             {
-                tray = new Forms.NotifyIcon { Text = "云宝 · Codex / Gemini 任务与额度", Visible = false };
+                tray = new Forms.NotifyIcon { Text = "云宝 · Codex / Gemini / DeepSeek 任务与额度", Visible = false };
                 AnimationClip idle;
                 if (clips.TryGetValue("idle", out idle) && idle.Frames.Count > 0)
                 {

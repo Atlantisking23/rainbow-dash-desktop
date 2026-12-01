@@ -12,9 +12,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed.' }
 New-Item -ItemType Directory -Path (Join-Path $taskCandidate '.test-output') -Force | Out-Null
 $taskOutputDir = Join-Path $taskCandidate '.test-output'
 $taskCases = @(
-    @{ Name = 'TelemetryTests'; Main = 'TelemetryTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs'); Args = @() },
-    @{ Name = 'GeminiTelemetryTests'; Main = 'GeminiTelemetryTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs'); Args = @() },
-    @{ Name = 'LiveQuotaTests'; Main = 'LiveQuotaTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs'); Args = @() },
+    @{ Name = 'TelemetryTests'; Main = 'TelemetryTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs', 'DeepSeekTelemetry.cs', 'ZstdDecoder.cs'); Args = @() },
+    @{ Name = 'GeminiTelemetryTests'; Main = 'GeminiTelemetryTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs', 'DeepSeekTelemetry.cs', 'ZstdDecoder.cs'); Args = @() },
+    @{ Name = 'DeepSeekTelemetryTests'; Main = 'DeepSeekTelemetryTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs', 'DeepSeekTelemetry.cs', 'ZstdDecoder.cs'); Args = @() },
+    @{ Name = 'LiveQuotaTests'; Main = 'LiveQuotaTests'; Source = @('Telemetry.cs', 'LiveQuota.cs', 'GeminiTelemetry.cs', 'DeepSeekTelemetry.cs', 'ZstdDecoder.cs'); Args = @() },
     @{ Name = 'PlaybackTests'; Main = 'NaturalPlaybackTests'; Source = @('*'); Args = @() },
     @{ Name = 'EdgeDockingTests'; Main = 'EdgeDockingTests'; Source = @('EdgeDocking.cs'); Args = @() },
     @{ Name = 'EdgeUiTests'; Main = 'EdgeUiTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) },

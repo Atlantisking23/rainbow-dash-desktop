@@ -21,6 +21,7 @@ namespace RainbowDashDesktop
         None,
         Codex,
         Gemini,
+        DeepSeek,
         Both
     }
 
@@ -170,6 +171,7 @@ namespace RainbowDashDesktop
             string normalized = name.Trim().ToLowerInvariant();
             if (normalized == "codex") return CompanionProvider.Codex;
             if (normalized == "gemini") return CompanionProvider.Gemini;
+            if (normalized == "deepseek") return CompanionProvider.DeepSeek;
             if (normalized == "both") return CompanionProvider.Both;
             return CompanionProvider.None;
         }
@@ -640,8 +642,10 @@ namespace RainbowDashDesktop
         {
             new MilestoneRule("first_partner", "初遇搭档", "和云宝一起完成第 1 个任务",
                 delegate(CompanionMemory m) { return m.TotalTasksCompleted >= 1; }),
-            new MilestoneRule("dual_engine_ace", "双擎王牌", "同时体验 Codex 与 Gemini 双线任务",
-                delegate(CompanionMemory m) { return m.CodexTasksCompleted >= 1 && m.GeminiTasksCompleted >= 1; }),
+            new MilestoneRule("dual_engine_ace", "双擎王牌", "在 Codex、Gemini、DeepSeek 中体验任意双引擎任务",
+                delegate(CompanionMemory m) { return ((m.CodexTasksCompleted >= 1 ? 1 : 0) + (m.GeminiTasksCompleted >= 1 ? 1 : 0) + (m.DeepSeekTasksCompleted >= 1 ? 1 : 0)) >= 2; }),
+            new MilestoneRule("triple_engine_master", "三擎全能王", "同时驾驭 Codex、Gemini 与 DeepSeek 三线任务",
+                delegate(CompanionMemory m) { return m.CodexTasksCompleted >= 1 && m.GeminiTasksCompleted >= 1 && m.DeepSeekTasksCompleted >= 1; }),
             new MilestoneRule("brohoof_buddy", "碰蹄铁哥们", "和云宝累计碰蹄 3 次",
                 delegate(CompanionMemory m) { return m.TotalBrohoofs >= 3; }),
             new MilestoneRule("focus_flyer", "专注飞马", "完成 1 次专注冲刺",
@@ -709,6 +713,7 @@ namespace RainbowDashDesktop
         public int TotalTasksCompleted;
         public int CodexTasksCompleted;
         public int GeminiTasksCompleted;
+        public int DeepSeekTasksCompleted;
         public int LongestTaskSeconds;
 
         public int TotalBrohoofs;
@@ -721,6 +726,7 @@ namespace RainbowDashDesktop
         public int TodayTasksCompleted;
         public int TodayCodexTasks;
         public int TodayGeminiTasks;
+        public int TodayDeepSeekTasks;
         public int TodayLongestTaskSeconds;
         public int TodayBrohoofs;
         public int TodayHeadPets;
@@ -745,6 +751,7 @@ namespace RainbowDashDesktop
                 TodayTasksCompleted = 0;
                 TodayCodexTasks = 0;
                 TodayGeminiTasks = 0;
+                TodayDeepSeekTasks = 0;
                 TodayLongestTaskSeconds = 0;
                 TodayBrohoofs = 0;
                 TodayHeadPets = 0;
@@ -779,6 +786,11 @@ namespace RainbowDashDesktop
             {
                 GeminiTasksCompleted++;
                 TodayGeminiTasks++;
+            }
+            else if (provider == CompanionProvider.DeepSeek)
+            {
+                DeepSeekTasksCompleted++;
+                TodayDeepSeekTasks++;
             }
             else if (provider == CompanionProvider.Both)
             {
@@ -862,6 +874,7 @@ namespace RainbowDashDesktop
             int tasks = sameDay ? Math.Max(0, TodayTasksCompleted) : 0;
             int codex = sameDay ? Math.Max(0, TodayCodexTasks) : 0;
             int gemini = sameDay ? Math.Max(0, TodayGeminiTasks) : 0;
+            int deepseek = sameDay ? Math.Max(0, TodayDeepSeekTasks) : 0;
             int longest = sameDay ? Math.Max(0, TodayLongestTaskSeconds) : 0;
             int brohoofs = sameDay ? Math.Max(0, TodayBrohoofs) : 0;
             int sprints = sameDay ? Math.Max(0, TodayFocusSprints) : 0;
@@ -874,12 +887,12 @@ namespace RainbowDashDesktop
             if (tasks > 0)
             {
                 sb.AppendFormat(CultureInfo.InvariantCulture, "今天并肩拿下 {0} 个任务", tasks);
-                if (codex > 0 && gemini > 0)
-                    sb.AppendFormat(CultureInfo.InvariantCulture, "（Codex {0} / Gemini {1}）", codex, gemini);
-                else if (codex > 0)
-                    sb.AppendFormat(CultureInfo.InvariantCulture, "（Codex {0}）", codex);
-                else if (gemini > 0)
-                    sb.AppendFormat(CultureInfo.InvariantCulture, "（Gemini {0}）", gemini);
+                List<string> providerParts = new List<string>(3);
+                if (codex > 0) providerParts.Add(String.Format(CultureInfo.InvariantCulture, "Codex {0}", codex));
+                if (gemini > 0) providerParts.Add(String.Format(CultureInfo.InvariantCulture, "Gemini {0}", gemini));
+                if (deepseek > 0) providerParts.Add(String.Format(CultureInfo.InvariantCulture, "DeepSeek {0}", deepseek));
+                if (providerParts.Count > 0)
+                    sb.AppendFormat(CultureInfo.InvariantCulture, "（{0}）", String.Join(" / ", providerParts.ToArray()));
 
                 if (longest >= 60)
                     sb.AppendFormat(CultureInfo.InvariantCulture, "，最长冲刺 {0} 分 {1} 秒", longest / 60, longest % 60);
@@ -908,6 +921,7 @@ namespace RainbowDashDesktop
             TotalTasksCompleted = Math.Max(0, TotalTasksCompleted);
             CodexTasksCompleted = Math.Max(0, CodexTasksCompleted);
             GeminiTasksCompleted = Math.Max(0, GeminiTasksCompleted);
+            DeepSeekTasksCompleted = Math.Max(0, DeepSeekTasksCompleted);
             LongestTaskSeconds = Math.Max(0, LongestTaskSeconds);
 
             TotalBrohoofs = Math.Max(0, TotalBrohoofs);
@@ -919,13 +933,14 @@ namespace RainbowDashDesktop
             TodayTasksCompleted = Math.Max(0, TodayTasksCompleted);
             TodayCodexTasks = Math.Max(0, TodayCodexTasks);
             TodayGeminiTasks = Math.Max(0, TodayGeminiTasks);
+            TodayDeepSeekTasks = Math.Max(0, TodayDeepSeekTasks);
             TodayLongestTaskSeconds = Math.Max(0, TodayLongestTaskSeconds);
             TodayBrohoofs = Math.Max(0, TodayBrohoofs);
             TodayHeadPets = Math.Max(0, TodayHeadPets);
             TodayFocusSprints = Math.Max(0, TodayFocusSprints);
 
-            TotalTasksCompleted = Math.Max(TotalTasksCompleted, Math.Max(CodexTasksCompleted, GeminiTasksCompleted));
-            TodayTasksCompleted = Math.Max(TodayTasksCompleted, Math.Max(TodayCodexTasks, TodayGeminiTasks));
+            TotalTasksCompleted = Math.Max(TotalTasksCompleted, Math.Max(CodexTasksCompleted, Math.Max(GeminiTasksCompleted, DeepSeekTasksCompleted)));
+            TodayTasksCompleted = Math.Max(TodayTasksCompleted, Math.Max(TodayCodexTasks, Math.Max(TodayGeminiTasks, TodayDeepSeekTasks)));
             LongestTaskSeconds = Math.Max(LongestTaskSeconds, TodayLongestTaskSeconds);
 
             if (!IsValidDateString(FirstMetDate)) FirstMetDate = "";

@@ -90,9 +90,11 @@ internal static class CompanionBondTests
     {
         Check(TaskRitualTracker.ParseProvider("codex") == CompanionProvider.Codex &&
             TaskRitualTracker.ParseProvider("Gemini") == CompanionProvider.Gemini &&
+            TaskRitualTracker.ParseProvider("deepseek") == CompanionProvider.DeepSeek &&
+            TaskRitualTracker.ParseProvider(" DeepSeek ") == CompanionProvider.DeepSeek &&
             TaskRitualTracker.ParseProvider("both") == CompanionProvider.Both &&
             TaskRitualTracker.ParseProvider("") == CompanionProvider.None,
-            "ParseProvider maps Codex, Gemini, Both, and empty cleanly.");
+            "ParseProvider maps Codex, Gemini, DeepSeek, Both, and empty cleanly.");
 
         TaskRitualTracker tracker = new TaskRitualTracker();
 
@@ -114,8 +116,24 @@ internal static class CompanionBondTests
             "Simultaneous Gemini completion is processed symmetrically without masking by Codex.");
         Check(tracker.ActiveBrohoofProvider == CompanionProvider.Gemini,
             "Brohoof provider tracks latest completing provider symmetrically.");
+
+        TaskRitualReaction deepSeekQuick = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "completed", "deepseek:1:100", 12, 1200);
+        Check(deepSeekQuick.IsNewEvent && deepSeekQuick.IsCompleted && deepSeekQuick.Provider == CompanionProvider.DeepSeek &&
+            deepSeekQuick.Cue == RainbowCue.QuickVictory && deepSeekQuick.TriggerRainboom &&
+            deepSeekQuick.Sound == CompanionSoundCue.Rainboom && deepSeekQuick.OpenBrohoofWindow,
+            "Simultaneous DeepSeek quick completion triggers QuickVictory + Rainboom + brohoof window without shadowing.");
+        Check(tracker.ActiveBrohoofProvider == CompanionProvider.DeepSeek && tracker.IsBrohoofWindowActive(7199),
+            "Brohoof window stays active for 6000ms for DeepSeek.");
+        TaskRitualReaction deepSeekDup = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "completed", "deepseek:1:100", 12, 1500);
+        Check(!deepSeekDup.IsNewEvent, "Duplicate DeepSeek event key is deduplicated.");
         Check(tracker.TryConsumeBrohoof(4000) && !tracker.TryConsumeBrohoof(4100),
-            "TryConsumeBrohoof consumes the active window once.");
+            "TryConsumeBrohoof consumes the active DeepSeek window once.");
+
+        TaskRitualReaction deepSeekMid = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "completed", "deepseek:2:150", 40, 8000);
+        Check(deepSeekMid.IsNewEvent && deepSeekMid.IsCompleted && deepSeekMid.Provider == CompanionProvider.DeepSeek &&
+            deepSeekMid.Cue == RainbowCue.QuickVictory && !deepSeekMid.TriggerRainboom &&
+            deepSeekMid.Sound == CompanionSoundCue.TaskCompleted && deepSeekMid.OpenBrohoofWindow,
+            "Medium DeepSeek completion triggers QuickVictory + TaskCompleted cue without Rainboom.");
 
         TaskRitualReaction geminiLong = tracker.ObserveTerminalEvent(CompanionProvider.Gemini, "completed", "gemini:2:200", 125, 10000);
         Check(geminiLong.IsNewEvent && geminiLong.Cue == RainbowCue.BigVictory &&
@@ -124,10 +142,28 @@ internal static class CompanionBondTests
         Check(!tracker.IsBrohoofWindowActive(10000 + TaskRitualTracker.BrohoofWindowMs),
             "Brohoof window expires cleanly at 6000ms.");
 
-        TaskRitualReaction fail1 = tracker.ObserveTerminalEvent(CompanionProvider.Codex, "interrupted", "codex:2:300", 18, 20000);
+        TaskRitualReaction deepSeekLong = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "completed", "deepseek:3:250", 125, 17000);
+        Check(deepSeekLong.IsNewEvent && deepSeekLong.IsCompleted && deepSeekLong.Provider == CompanionProvider.DeepSeek &&
+            deepSeekLong.Cue == RainbowCue.BigVictory && deepSeekLong.TriggerRainboom &&
+            deepSeekLong.Sound == CompanionSoundCue.Rainboom && deepSeekLong.OpenBrohoofWindow,
+            "Long DeepSeek task (>= 90s) triggers BigVictory + Rainboom + brohoof window.");
+        Check(tracker.ActiveBrohoofProvider == CompanionProvider.DeepSeek &&
+            tracker.IsBrohoofWindowActive(17000 + TaskRitualTracker.BrohoofWindowMs - 1) &&
+            !tracker.IsBrohoofWindowActive(17000 + TaskRitualTracker.BrohoofWindowMs),
+            "DeepSeek brohoof window spans 6000ms and expires cleanly.");
+
+        TaskRitualReaction simCodex = tracker.ObserveTerminalEvent(CompanionProvider.Codex, "completed", "codex:sim:1", 20, 24000);
+        TaskRitualReaction simGemini = tracker.ObserveTerminalEvent(CompanionProvider.Gemini, "completed", "gemini:sim:1", 20, 24000);
+        TaskRitualReaction simDeepSeek = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "completed", "deepseek:sim:1", 20, 24000);
+        Check(simCodex.IsNewEvent && simCodex.IsCompleted &&
+            simGemini.IsNewEvent && simGemini.IsCompleted &&
+            simDeepSeek.IsNewEvent && simDeepSeek.IsCompleted,
+            "Simultaneous Codex + Gemini + DeepSeek completions emit independent reactions without shadowing.");
+
+        TaskRitualReaction fail1 = tracker.ObserveTerminalEvent(CompanionProvider.Codex, "interrupted", "codex:2:300", 18, 26000);
         Check(fail1.IsNewEvent && fail1.IsInterrupted && fail1.ConsecutiveFailures == 1 && fail1.Cue == RainbowCue.DefiantRetry,
             "First interruption (Codex) triggers DefiantRetry.");
-        TaskRitualReaction fail2 = tracker.ObserveTerminalEvent(CompanionProvider.Gemini, "interrupted", "gemini:3:400", 22, 25000);
+        TaskRitualReaction fail2 = tracker.ObserveTerminalEvent(CompanionProvider.Gemini, "interrupted", "gemini:3:400", 22, 28000);
         Check(fail2.IsNewEvent && fail2.IsInterrupted && fail2.ConsecutiveFailures == 2 && fail2.Cue == RainbowCue.LoyaltyComfort,
             "Second consecutive interruption across mixed Codex + Gemini triggers LoyaltyComfort.");
 
@@ -136,6 +172,18 @@ internal static class CompanionBondTests
         TaskRitualReaction failReset = tracker.ObserveTerminalEvent(CompanionProvider.Gemini, "error", "gemini:4:600", 10, 32000);
         Check(failReset.IsInterrupted && failReset.ConsecutiveFailures == 1 && failReset.Cue == RainbowCue.DefiantRetry,
             "Completion resets consecutive failure count.");
+
+        TaskRitualReaction failDeepSeek = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "interrupted", "deepseek:4:650", 14, 34000);
+        Check(failDeepSeek.IsNewEvent && failDeepSeek.IsInterrupted && failDeepSeek.ConsecutiveFailures == 2 &&
+            failDeepSeek.Cue == RainbowCue.LoyaltyComfort,
+            "Consecutive interruption across mixed Gemini + DeepSeek triggers LoyaltyComfort.");
+
+        TaskRitualReaction deepSeekRecovered = tracker.ObserveTerminalEvent(CompanionProvider.DeepSeek, "completed", "deepseek:5:700", 25, 36000);
+        Check(deepSeekRecovered.IsCompleted, "DeepSeek completion after interruptions succeeds.");
+        TaskRitualReaction afterDeepSeekReset = tracker.ObserveTerminalEvent(CompanionProvider.Codex, "interrupted", "codex:4:750", 9, 38000);
+        Check(afterDeepSeekReset.IsInterrupted && afterDeepSeekReset.ConsecutiveFailures == 1 &&
+            afterDeepSeekReset.Cue == RainbowCue.DefiantRetry,
+            "DeepSeek completion resets consecutive failure count symmetrically.");
 
         DateTime baseUtc = new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc);
         Check(tracker.ObserveActiveTasks(1, baseUtc, baseUtc.AddSeconds(179), 40000) == RainbowCue.None,
@@ -256,10 +304,11 @@ internal static class CompanionBondTests
 
         List<CompanionMilestone> u2 = memory.RecordTaskCompleted(CompanionProvider.Gemini, 130, day1);
         Check(u2.Count == 1 && u2[0].Id == "dual_engine_ace" &&
-            memory.CodexTasksCompleted == 1 && memory.GeminiTasksCompleted == 1 &&
-            memory.TotalTasksCompleted == 2 && memory.TodayGeminiTasks == 1 &&
-            memory.LongestTaskSeconds == 130 && memory.TodayLongestTaskSeconds == 130,
-            "First Gemini task after Codex unlocks dual_engine_ace and records longest task.");
+            memory.CodexTasksCompleted == 1 && memory.GeminiTasksCompleted == 1 && memory.DeepSeekTasksCompleted == 0 &&
+            memory.TotalTasksCompleted == 2 && memory.TodayGeminiTasks == 1 && memory.TodayDeepSeekTasks == 0 &&
+            memory.LongestTaskSeconds == 130 && memory.TodayLongestTaskSeconds == 130 &&
+            !memory.HasMilestone("triple_engine_master"),
+            "First Gemini task after Codex unlocks dual_engine_ace without unlocking triple_engine_master.");
 
         memory.RecordBrohoof(day1);
         memory.RecordBrohoof(day1);
@@ -273,16 +322,51 @@ internal static class CompanionBondTests
 
         memory.RecordHeadPet(day1);
         string wrap1 = memory.BuildDailyWrapUp(day1);
-        Check(wrap1.Contains("2 个任务") && wrap1.Contains("Codex 1") && wrap1.Contains("Gemini 1") &&
+        Check(wrap1.Contains("2 个任务") && wrap1.Contains("（Codex 1 / Gemini 1）") && !wrap1.Contains("DeepSeek") &&
             wrap1.Contains("2 分 10 秒") && wrap1.Contains("碰蹄 3 次") && wrap1.Contains("完成 1 轮专注冲刺") &&
             wrap1.Contains("顺毛 1 次"),
-            "Daily wrap-up accurately summarizes dual-provider counts, duration, and interactions.");
+            "Daily wrap-up preserves exact dual-provider formatting when DeepSeek is 0.");
+
+        List<CompanionMilestone> u5 = memory.RecordTaskCompleted(CompanionProvider.DeepSeek, 85, day1);
+        Check(u5.Count == 1 && u5[0].Id == "triple_engine_master" &&
+            memory.DeepSeekTasksCompleted == 1 && memory.TodayDeepSeekTasks == 1 &&
+            memory.TotalTasksCompleted == 3 && memory.TodayTasksCompleted == 3 &&
+            memory.HasMilestone("triple_engine_master"),
+            "Completing a DeepSeek task alongside Codex + Gemini unlocks triple_engine_master and tracks DeepSeek counts.");
+
+        string wrapTriple = memory.BuildDailyWrapUp(day1);
+        Check(wrapTriple.Contains("3 个任务") && wrapTriple.Contains("（Codex 1 / Gemini 1 / DeepSeek 1）"),
+            "Daily wrap-up includes DeepSeek cleanly in 3-provider format.");
+
+        CompanionMemory codexDeepSeek = new CompanionMemory();
+        codexDeepSeek.RecordTaskCompleted(CompanionProvider.Codex, 20, day1);
+        List<CompanionMilestone> cdUnlocks = codexDeepSeek.RecordTaskCompleted(CompanionProvider.DeepSeek, 30, day1);
+        Check(cdUnlocks.Count == 1 && cdUnlocks[0].Id == "dual_engine_ace" &&
+            !codexDeepSeek.HasMilestone("triple_engine_master") &&
+            codexDeepSeek.BuildDailyWrapUp(day1).Contains("（Codex 1 / DeepSeek 1）"),
+            "Codex + DeepSeek unlocks dual_engine_ace and formats 2-provider daily wrap-up.");
+
+        CompanionMemory geminiDeepSeek = new CompanionMemory();
+        geminiDeepSeek.RecordTaskCompleted(CompanionProvider.Gemini, 20, day1);
+        List<CompanionMilestone> gdUnlocks = geminiDeepSeek.RecordTaskCompleted(CompanionProvider.DeepSeek, 30, day1);
+        Check(gdUnlocks.Count == 1 && gdUnlocks[0].Id == "dual_engine_ace" &&
+            !geminiDeepSeek.HasMilestone("triple_engine_master") &&
+            geminiDeepSeek.BuildDailyWrapUp(day1).Contains("（Gemini 1 / DeepSeek 1）"),
+            "Gemini + DeepSeek unlocks dual_engine_ace and formats 2-provider daily wrap-up.");
+
+        CompanionMemory deepSeekOnly = new CompanionMemory();
+        List<CompanionMilestone> dsOnlyUnlocks = deepSeekOnly.RecordTaskCompleted(CompanionProvider.DeepSeek, 25, day1);
+        Check(dsOnlyUnlocks.Count == 1 && dsOnlyUnlocks[0].Id == "first_partner" &&
+            !deepSeekOnly.HasMilestone("dual_engine_ace") && !deepSeekOnly.HasMilestone("triple_engine_master") &&
+            deepSeekOnly.BuildDailyWrapUp(day1).Contains("（DeepSeek 1）"),
+            "Single-provider DeepSeek day unlocks first_partner only and formats DeepSeek wrap-up cleanly.");
 
         memory.EnsureToday(day2);
         Check(memory.TodayTasksCompleted == 0 && memory.TodayCodexTasks == 0 && memory.TodayGeminiTasks == 0 &&
-            memory.TodayBrohoofs == 0 && memory.TodayHeadPets == 0 && memory.TodayFocusSprints == 0 &&
-            memory.TotalTasksCompleted == 2 && memory.ActiveDays == 2 && memory.PartnerDays(day2) == 2,
-            "Day rollover resets Today counters while preserving cumulative stats and advancing partner days.");
+            memory.TodayDeepSeekTasks == 0 && memory.TodayBrohoofs == 0 && memory.TodayHeadPets == 0 &&
+            memory.TodayFocusSprints == 0 && memory.TotalTasksCompleted == 3 && memory.DeepSeekTasksCompleted == 1 &&
+            memory.ActiveDays == 2 && memory.PartnerDays(day2) == 2,
+            "Day rollover resets Today counters including TodayDeepSeekTasks while preserving cumulative stats.");
 
         string tempDir = Path.Combine(Path.GetTempPath(), "RainbowDashCompanionTest_" + Guid.NewGuid().ToString("N"));
         try
@@ -302,11 +386,13 @@ internal static class CompanionBondTests
                 "Overwriting existing companion.json via TrySave succeeds with no error.");
 
             CompanionMemory reloaded = store.Load(day2);
-            Check(reloaded.TotalTasksCompleted == 2 && reloaded.CodexTasksCompleted == 1 &&
-                reloaded.GeminiTasksCompleted == 1 && reloaded.TotalBrohoofs == 3 &&
+            Check(reloaded.TotalTasksCompleted == 3 && reloaded.CodexTasksCompleted == 1 &&
+                reloaded.GeminiTasksCompleted == 1 && reloaded.DeepSeekTasksCompleted == 1 &&
+                reloaded.TodayDeepSeekTasks == 0 && reloaded.TotalBrohoofs == 3 &&
                 reloaded.HasMilestone("first_partner") && reloaded.HasMilestone("dual_engine_ace") &&
-                reloaded.HasMilestone("brohoof_buddy") && reloaded.HasMilestone("focus_flyer"),
-                "Reloaded CompanionMemory preserves all counters and unlocked milestones.");
+                reloaded.HasMilestone("triple_engine_master") && reloaded.HasMilestone("brohoof_buddy") &&
+                reloaded.HasMilestone("focus_flyer"),
+                "Reloaded CompanionMemory preserves DeepSeek counters and all unlocked milestones.");
 
             string blockedPath = Path.Combine(tempDir, "blocked_dir");
             Directory.CreateDirectory(blockedPath);
@@ -332,12 +418,20 @@ internal static class CompanionBondTests
             Check(recovered != null && recovered.ActiveDays == 1 && recovered.TotalTasksCompleted == 0,
                 "Corrupt companion.json recovers cleanly without throwing.");
 
-            File.WriteAllText(filePath, "{\"ActiveDays\":-5,\"CodexTasksCompleted\":-2,\"GeminiTasksCompleted\":3,\"TotalTasksCompleted\":1,\"UnlockedMilestones\":[\"first_partner\",\"first_partner\",\"  \"]}", Encoding.UTF8);
+            File.WriteAllText(filePath, "{\"ActiveDays\":2,\"CodexTasksCompleted\":1,\"GeminiTasksCompleted\":1,\"TotalTasksCompleted\":2,\"TodayDate\":\"2026-11-29\",\"TodayTasksCompleted\":1,\"TodayCodexTasks\":1}", Encoding.UTF8);
+            CompanionMemory legacyMem = store.Load(day2);
+            Check(legacyMem.DeepSeekTasksCompleted == 0 && legacyMem.TodayDeepSeekTasks == 0 &&
+                legacyMem.HasMilestone("dual_engine_ace") && !legacyMem.HasMilestone("triple_engine_master"),
+                "Legacy companion.json without DeepSeek fields loads with DeepSeek counts defaulted to 0.");
+
+            File.WriteAllText(filePath, "{\"ActiveDays\":-5,\"CodexTasksCompleted\":-2,\"GeminiTasksCompleted\":3,\"DeepSeekTasksCompleted\":4,\"TotalTasksCompleted\":1,\"TodayDate\":\"2026-11-29\",\"TodayTasksCompleted\":1,\"TodayDeepSeekTasks\":5,\"UnlockedMilestones\":[\"first_partner\",\"first_partner\",\"  \"]}", Encoding.UTF8);
             CompanionMemory sanitized = store.Load(day2);
             Check(sanitized.ActiveDays >= 1 && sanitized.CodexTasksCompleted == 0 &&
-                sanitized.GeminiTasksCompleted == 3 && sanitized.TotalTasksCompleted >= 3 &&
+                sanitized.GeminiTasksCompleted == 3 && sanitized.DeepSeekTasksCompleted == 4 &&
+                sanitized.TotalTasksCompleted >= 4 && sanitized.TodayTasksCompleted >= 5 &&
+                sanitized.HasMilestone("dual_engine_ace") && !sanitized.HasMilestone("triple_engine_master") &&
                 sanitized.UnlockedMilestones.Count(id => String.Equals(id, "first_partner", StringComparison.OrdinalIgnoreCase)) == 1,
-                "Malformed negative fields and duplicate milestones are sanitized cleanly.");
+                "Malformed negative fields, DeepSeek totals, and duplicate milestones are sanitized cleanly.");
         }
         finally
         {
@@ -432,6 +526,8 @@ internal static class CompanionBondTests
                 Check(burst.Visibility == Visibility.Collapsed && bubble.Visibility == Visibility.Collapsed &&
                     !(bool)Call(window, "HasActiveRainbowEffects"),
                     "Startup idle keeps burstCanvas and speechBubble collapsed with no active cadence.");
+                Check(window.Title == "云宝 · Codex / Gemini / DeepSeek 桌宠",
+                    "Main PetWindow title reflects Codex / Gemini / DeepSeek parity.");
                 Check(Math.Abs(window.Width - 304) < 0.5 && !(bool)Call(window, "IsInteractiveAt", new Point(1, 1)),
                     "Window width stays 304 and corner remains transparent click-through.");
 
@@ -517,39 +613,64 @@ internal static class CompanionBondTests
                 Check(burst.Visibility == Visibility.Collapsed,
                     "Brohoof particles collapse burstCanvas cleanly after their lifetime.");
 
+                PetSnapshot deepSeekSnapshot = new PetSnapshot
+                {
+                    State = "completed",
+                    CodexTerminalEvent = bothSnapshot.CodexTerminalEvent,
+                    GeminiTerminalEvent = bothSnapshot.GeminiTerminalEvent,
+                    DeepSeekTerminalEvent = new ProviderTaskEvent("deepseek", "completed", utcNow.AddSeconds(4), 98, 1),
+                    LatestTerminalEvent = new ProviderTaskEvent("deepseek", "completed", utcNow.AddSeconds(4), 98, 1)
+                };
+                Call(window, "ObserveCompanionSnapshot", deepSeekSnapshot, now + 6000);
+                Check(mem.CodexTasksCompleted == 1 && mem.GeminiTasksCompleted == 1 &&
+                    mem.DeepSeekTasksCompleted == 1 && mem.TodayDeepSeekTasks == 1 &&
+                    mem.TotalTasksCompleted == 3 && mem.HasMilestone("triple_engine_master"),
+                    "ObserveCompanionSnapshot deduplicates prior Codex+Gemini events while processing DeepSeek to unlock triple_engine_master.");
+                Check(bubbleCtrl.ActiveCue == RainbowCue.MilestoneUnlocked && bubbleCtrl.Text.Contains("三擎全能王"),
+                    "Unlocking triple_engine_master shows MilestoneUnlocked custom line naming the badge.");
+                Check(rituals.ActiveBrohoofProvider == CompanionProvider.DeepSeek && rituals.IsBrohoofWindowActive(now + 7500),
+                    "DeepSeek completion opens the 6-second brohoof window.");
+                bool deepSeekBrohoof = (bool)Call(window, "TryHandleBrohoofClick", now + 8000);
+                Check(deepSeekBrohoof && mem.TotalBrohoofs == 2 && bubbleCtrl.ActiveCue == RainbowCue.Brohoof &&
+                    !(bool)Call(window, "TryHandleBrohoofClick", now + 8100),
+                    "TryHandleBrohoofClick consumes DeepSeek brohoof window once, records brohoof, and triggers Brohoof cue.");
+                Call(window, "AdvanceRainbowEffects", now + 11000);
+                Check(burst.Visibility == Visibility.Collapsed,
+                    "DeepSeek brohoof particles collapse burstCanvas cleanly after their lifetime.");
+
                 Call(window, "ObserveCompanionSnapshot", new PetSnapshot
                 {
                     State = "interrupted",
                     CodexTerminalEvent = new ProviderTaskEvent("codex", "interrupted", utcNow.AddSeconds(10), 12, 2)
-                }, now + 7000);
+                }, now + 15000);
                 Check(bubbleCtrl.ActiveCue == RainbowCue.DefiantRetry,
                     "Single interruption while idle triggers DefiantRetry.");
                 Call(window, "ObserveCompanionSnapshot", new PetSnapshot
                 {
                     State = "interrupted",
                     GeminiTerminalEvent = new ProviderTaskEvent("gemini", "interrupted", utcNow.AddSeconds(14), 15, 2)
-                }, now + 9000);
+                }, now + 17000);
                 Check(bubbleCtrl.ActiveCue == RainbowCue.LoyaltyComfort,
                     "Second consecutive mixed Codex+Gemini interruption triggers LoyaltyComfort.");
 
-                Call(window, "PerformAppleCider", now + 12000);
+                Call(window, "PerformAppleCider", now + 22000);
                 Check(mem.TotalCiderTreats == 1 && bubbleCtrl.ActiveCue == RainbowCue.AppleCider &&
                     burst.Visibility == Visibility.Visible,
                     "PerformAppleCider triggers AppleCider line, records treat, and activates particles.");
-                Call(window, "AdvanceRainbowEffects", now + 15000);
+                Call(window, "AdvanceRainbowEffects", now + 25000);
                 Check(burst.Visibility == Visibility.Collapsed,
                     "Apple Cider particles collapse cleanly after their lifetime.");
 
-                Call(window, "PerformComplimentCool", now + 16000);
+                Call(window, "PerformComplimentCool", now + 26000);
                 Check(mem.TotalCompliments == 1 && bubbleCtrl.ActiveCue == RainbowCue.ComplimentCool &&
                     burst.Visibility == Visibility.Visible,
                     "PerformComplimentCool triggers ComplimentCool line, records compliment, and activates particles.");
-                Call(window, "AdvanceRainbowEffects", now + 19000);
+                Call(window, "AdvanceRainbowEffects", now + 29000);
                 Check(burst.Visibility == Visibility.Collapsed,
                     "Compliment particles collapse cleanly after their lifetime.");
 
                 Call(window, "SetReduceMotion", true);
-                Call(window, "PerformAppleCider", now + 22000);
+                Call(window, "PerformAppleCider", now + 32000);
                 Check(burst.Visibility == Visibility.Collapsed,
                     "ReduceMotion suppresses companion particles cleanly.");
                 Call(window, "SetReduceMotion", false);
@@ -571,15 +692,47 @@ internal static class CompanionBondTests
                 Call(window, "OpenCompanionSummary");
                 Window summaryWindow = (Window)Field(window, "companionSummaryWindow");
                 TextBlock summaryBody = (TextBlock)Field(window, "companionSummaryBody");
-                Check(summaryWindow != null && summaryWindow.IsVisible && summaryWindow.Title == "云宝 · 今日陪伴与战报",
-                    "Companion summary window opens with expected title.");
-                Check(summaryBody.Text.Contains("Codex 1") && summaryBody.Text.Contains("Gemini 1") &&
+                Check(summaryWindow != null && summaryWindow.IsVisible && summaryWindow.Title == "云宝 · 今日陪伴与战报" &&
+                    summaryWindow.Width >= 550,
+                    "Companion summary window opens with expected title and width fitting 3-provider lines.");
+                Check(summaryBody.Text.Contains("Codex 1 · Gemini 1 · DeepSeek 1") &&
                     summaryBody.Text.Contains("[已解锁] 初遇搭档") && summaryBody.Text.Contains("[已解锁] 双擎王牌") &&
-                    summaryBody.Text.Contains("[已解锁] 专注飞马") && summaryBody.Text.Contains("[未解锁] 音速彩虹传奇"),
-                    "Companion summary renders dual-provider Codex + Gemini counts and milestone unlock statuses.");
+                    summaryBody.Text.Contains("[已解锁] 三擎全能王") && summaryBody.Text.Contains("[已解锁] 专注飞马") &&
+                    summaryBody.Text.Contains("[未解锁] 音速彩虹传奇"),
+                    "Companion summary renders 3-provider Codex + Gemini + DeepSeek counts and milestone unlock statuses.");
                 Call(window, "CloseCompanionSummary");
                 Check(Field(window, "companionSummaryWindow") == null,
                     "Closing companion summary clears window reference.");
+
+                long afterSummary = sprintEnd + 20000L;
+                PetSnapshot tripleSimultaneous = new PetSnapshot
+                {
+                    State = "completed",
+                    CodexTerminalEvent = new ProviderTaskEvent("codex", "completed", utcNow.AddSeconds(31), 22, 3),
+                    GeminiTerminalEvent = new ProviderTaskEvent("gemini", "completed", utcNow.AddSeconds(32), 24, 3),
+                    DeepSeekTerminalEvent = new ProviderTaskEvent("deepseek", "completed", utcNow.AddSeconds(30), 18, 2),
+                    LatestTerminalEvent = new ProviderTaskEvent("gemini", "completed", utcNow.AddSeconds(32), 24, 3)
+                };
+                Call(window, "ObserveCompanionSnapshot", tripleSimultaneous, afterSummary);
+                Check(mem.CodexTasksCompleted == 2 && mem.GeminiTasksCompleted == 2 &&
+                    mem.DeepSeekTasksCompleted == 2 && mem.TotalTasksCompleted == 6 &&
+                    rituals.ActiveBrohoofProvider == CompanionProvider.Gemini,
+                    "Simultaneous 3-provider snapshot processes all three events sorted ascending by OccurredUtc without shadowing.");
+
+                Call(window, "ObserveCompanionSnapshot", new PetSnapshot
+                {
+                    State = "interrupted",
+                    GeminiTerminalEvent = new ProviderTaskEvent("gemini", "interrupted", utcNow.AddSeconds(40), 11, 4)
+                }, afterSummary + 10000L);
+                Check(bubbleCtrl.ActiveCue == RainbowCue.DefiantRetry,
+                    "Single Gemini interruption after completion triggers DefiantRetry.");
+                Call(window, "ObserveCompanionSnapshot", new PetSnapshot
+                {
+                    State = "interrupted",
+                    DeepSeekTerminalEvent = new ProviderTaskEvent("deepseek", "interrupted", utcNow.AddSeconds(44), 16, 3)
+                }, afterSummary + 12000L);
+                Check(bubbleCtrl.ActiveCue == RainbowCue.LoyaltyComfort,
+                    "Consecutive mixed Gemini+DeepSeek interruption triggers LoyaltyComfort.");
 
                 Call(window, "OpenQuotaDetails");
                 TextBlock quotaLabel = (TextBlock)Field(window, "quotaDetailsText");

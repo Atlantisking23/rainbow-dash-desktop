@@ -198,17 +198,20 @@ namespace RainbowDashDesktop
         {
             if (snapshot == null) return;
 
-            ProviderTaskEvent first = snapshot.CodexTerminalEvent;
-            ProviderTaskEvent second = snapshot.GeminiTerminalEvent;
-            if (first != null && second != null && second.OccurredUtc < first.OccurredUtc)
+            List<ProviderTaskEvent> terminalEvents = new List<ProviderTaskEvent>(3);
+            if (snapshot.CodexTerminalEvent != null) terminalEvents.Add(snapshot.CodexTerminalEvent);
+            if (snapshot.GeminiTerminalEvent != null) terminalEvents.Add(snapshot.GeminiTerminalEvent);
+            if (snapshot.DeepSeekTerminalEvent != null) terminalEvents.Add(snapshot.DeepSeekTerminalEvent);
+            if (terminalEvents.Count > 1)
             {
-                ProviderTaskEvent swap = first;
-                first = second;
-                second = swap;
+                terminalEvents.Sort(delegate(ProviderTaskEvent a, ProviderTaskEvent b)
+                {
+                    return a.OccurredUtc.CompareTo(b.OccurredUtc);
+                });
             }
-            if (first != null) ObserveProviderTerminalEvent(first, now);
-            if (second != null) ObserveProviderTerminalEvent(second, now);
-            if (first == null && second == null && snapshot.LatestTerminalEvent != null)
+            for (int i = 0; i < terminalEvents.Count; i++)
+                ObserveProviderTerminalEvent(terminalEvents[i], now);
+            if (terminalEvents.Count == 0 && snapshot.LatestTerminalEvent != null)
                 ObserveProviderTerminalEvent(snapshot.LatestTerminalEvent, now);
 
             RainbowCue midTask = taskRituals.ObserveActiveTasks(snapshot.ActiveTasks, snapshot.OldestActiveStartedUtc, DateTime.UtcNow, now);
@@ -910,7 +913,7 @@ namespace RainbowDashDesktop
             Window panel = new Window
             {
                 Title = "云宝 · 今日陪伴与战报",
-                Width = 470,
+                Width = 560,
                 FontFamily = FontFamily,
                 FontSize = 14,
                 SizeToContent = SizeToContent.Height,
@@ -954,10 +957,10 @@ namespace RainbowDashDesktop
             StringBuilder sb = new StringBuilder();
             sb.AppendFormat(CultureInfo.InvariantCulture, "相伴第 {0} 天（累计活跃 {1} 天）\n\n",
                 companionMemory.PartnerDays(localNow), companionMemory.ActiveDays);
-            sb.AppendFormat(CultureInfo.InvariantCulture, "今日任务：{0} 个（Codex {1} · Gemini {2}）\n",
-                companionMemory.TodayTasksCompleted, companionMemory.TodayCodexTasks, companionMemory.TodayGeminiTasks);
-            sb.AppendFormat(CultureInfo.InvariantCulture, "累计任务：{0} 个（Codex {1} · Gemini {2}）\n",
-                companionMemory.TotalTasksCompleted, companionMemory.CodexTasksCompleted, companionMemory.GeminiTasksCompleted);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "今日任务：{0} 个（Codex {1} · Gemini {2} · DeepSeek {3}）\n",
+                companionMemory.TodayTasksCompleted, companionMemory.TodayCodexTasks, companionMemory.TodayGeminiTasks, companionMemory.TodayDeepSeekTasks);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "累计任务：{0} 个（Codex {1} · Gemini {2} · DeepSeek {3}）\n",
+                companionMemory.TotalTasksCompleted, companionMemory.CodexTasksCompleted, companionMemory.GeminiTasksCompleted, companionMemory.DeepSeekTasksCompleted);
             sb.AppendFormat(CultureInfo.InvariantCulture, "最长单次任务：{0}（今日最长：{1}）\n",
                 FormatCompanionDuration(companionMemory.LongestTaskSeconds),
                 FormatCompanionDuration(companionMemory.TodayLongestTaskSeconds));

@@ -605,7 +605,7 @@ namespace RainbowDashDesktop
             }
 
             bool handledByCompanion = !demo && !smokeTest && lastSnapshot != null &&
-                (lastSnapshot.CodexTerminalEvent != null || lastSnapshot.GeminiTerminalEvent != null);
+                (lastSnapshot.CodexTerminalEvent != null || lastSnapshot.GeminiTerminalEvent != null || lastSnapshot.DeepSeekTerminalEvent != null);
 
             if (state == "completed" && previousState == "working")
             {
