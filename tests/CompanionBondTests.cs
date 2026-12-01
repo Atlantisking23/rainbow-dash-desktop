@@ -698,7 +698,7 @@ internal static class CompanionBondTests
                 Check(summaryBody.Text.Contains("Codex 1 · Gemini 1 · DeepSeek 1") &&
                     summaryBody.Text.Contains("[已解锁] 初遇搭档") && summaryBody.Text.Contains("[已解锁] 双擎王牌") &&
                     summaryBody.Text.Contains("[已解锁] 三擎全能王") && summaryBody.Text.Contains("[已解锁] 专注飞马") &&
-                    summaryBody.Text.Contains("[未解锁] 音速彩虹传奇"),
+                    summaryBody.Text.Contains("[未解锁] 彩虹音爆传奇"),
                     "Companion summary renders 3-provider Codex + Gemini + DeepSeek counts and milestone unlock statuses.");
                 Call(window, "CloseCompanionSummary");
                 Check(Field(window, "companionSummaryWindow") == null,

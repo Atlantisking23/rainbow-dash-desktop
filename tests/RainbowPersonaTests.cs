@@ -516,8 +516,8 @@ internal static class RainbowPersonaTests
                 ContextMenu menu = ((FrameworkElement)Field(window, "root")).ContextMenu;
                 MenuItem personaMenu = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "云宝的个性表现");
                 string[] subHeaders = personaMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
-                Check(subHeaders.Contains("云宝台词气泡") && subHeaders.Contains("彩虹尾迹与音速彩虹") &&
-                    subHeaders.Contains("测试音速彩虹特效") && subHeaders.Contains("看看睡觉彩蛋（坦克）"),
+                Check(subHeaders.Contains("云宝台词气泡") && subHeaders.Contains("彩虹尾迹与彩虹音爆") &&
+                    subHeaders.Contains("测试彩虹音爆特效") && subHeaders.Contains("看看睡觉彩蛋（坦克）"),
                     "Context menu exposes the Rainbow Dash persona submenu and all four controls.");
 
                 Call(window, "ApplyState", "working", true);

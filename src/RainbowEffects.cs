@@ -497,10 +497,10 @@ namespace RainbowDashDesktop
 
             MenuItem speed = new MenuItem
             {
-                Header = "彩虹尾迹与音速彩虹",
+                Header = "彩虹尾迹与彩虹音爆",
                 IsCheckable = true,
                 IsChecked = settings.SpeedEffects,
-                ToolTip = "高速拖动、快掠巡航或利落完工时绘制彩虹尾迹与音速彩虹光环"
+                ToolTip = "高速拖动、快掠巡航或利落完工时绘制彩虹尾迹与彩虹音爆光环"
             };
             speed.Click += delegate
             {
@@ -510,7 +510,7 @@ namespace RainbowDashDesktop
                 UpdateRenderCadence();
             };
 
-            MenuItem testRainboom = new MenuItem { Header = "测试音速彩虹特效" };
+            MenuItem testRainboom = new MenuItem { Header = "测试彩虹音爆特效" };
             testRainboom.Click += delegate
             {
                 UserIntervened();

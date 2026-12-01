@@ -654,7 +654,7 @@ namespace RainbowDashDesktop
                 delegate(CompanionMemory m) { return m.TotalTasksCompleted >= 10; }),
             new MilestoneRule("wonderbolt_reserve", "闪电飞马预备役", "累计完成 50 个任务",
                 delegate(CompanionMemory m) { return m.TotalTasksCompleted >= 50; }),
-            new MilestoneRule("rainbow_legend", "音速彩虹传奇", "累计完成 100 个任务",
+            new MilestoneRule("rainbow_legend", "彩虹音爆传奇", "累计完成 100 个任务",
                 delegate(CompanionMemory m) { return m.TotalTasksCompleted >= 100; })
         };
 
@@ -897,7 +897,7 @@ namespace RainbowDashDesktop
                 if (longest >= 60)
                     sb.AppendFormat(CultureInfo.InvariantCulture, "，最长冲刺 {0} 分 {1} 秒", longest / 60, longest % 60);
                 else if (longest > 0)
-                    sb.AppendFormat(CultureInfo.InvariantCulture, "，最快节奏 {0} 秒", longest);
+                    sb.AppendFormat(CultureInfo.InvariantCulture, "，最长任务 {0} 秒", longest);
             }
             else
             {
