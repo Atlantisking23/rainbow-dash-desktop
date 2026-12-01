@@ -55,10 +55,12 @@ namespace RainbowDashDesktop
         public int ActiveTasks;
         public int CodexActiveTasks;
         public int GeminiActiveTasks;
+        public int DeepSeekActiveTasks;
         public string ActiveProvider = "";
         public DateTime? OldestActiveStartedUtc;
         public ProviderTaskEvent CodexTerminalEvent;
         public ProviderTaskEvent GeminiTerminalEvent;
+        public ProviderTaskEvent DeepSeekTerminalEvent;
         public ProviderTaskEvent LatestTerminalEvent;
         public int SessionCount;
         public string ConnectionStatus = "waiting", ProcessSource = "", LastReadFailure = "";
@@ -96,6 +98,7 @@ namespace RainbowDashDesktop
         private string quotaFailure = "";
         private readonly Func<ProcessReading> processReader;
         private readonly GeminiMonitor geminiMonitor;
+        private readonly DeepSeekMonitor deepSeekMonitor;
         private readonly HashSet<string> unreadablePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private volatile bool disposed;
         private int refreshRequested;
@@ -122,23 +125,28 @@ namespace RainbowDashDesktop
             return Path.Combine(codexHome, "sessions");
         }
 
-        public CodexMonitor() : this(DefaultSessionRoot(), ReadProcesses, true, new LiveQuotaReader(), true, new GeminiMonitor()) { }
+        public CodexMonitor() : this(DefaultSessionRoot(), ReadProcesses, true, new LiveQuotaReader(), true, new GeminiMonitor(), new DeepSeekMonitor()) { }
 
         // The deterministic constructor exercises reconnection against isolated fixture
         // files. The normal adapter still reads only the configured local sessions.
         internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker)
-            : this(root, reader, startWorker, null, false, null) { }
+            : this(root, reader, startWorker, null, false, null, null) { }
 
         internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker, ILiveQuotaReader liveReader, bool startQuotaWorker)
-            : this(root, reader, startWorker, liveReader, startQuotaWorker, null) { }
+            : this(root, reader, startWorker, liveReader, startQuotaWorker, null, null) { }
 
         internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker, ILiveQuotaReader liveReader, bool startQuotaWorker, GeminiMonitor gemini)
+            : this(root, reader, startWorker, liveReader, startQuotaWorker, gemini, null) { }
+
+        internal CodexMonitor(string root, Func<ProcessReading> reader, bool startWorker, ILiveQuotaReader liveReader, bool startQuotaWorker, GeminiMonitor gemini, DeepSeekMonitor deepSeek)
         {
             sessionRoot = root;
             processReader = reader;
             quotaReader = liveReader;
             geminiMonitor = gemini;
+            deepSeekMonitor = deepSeek;
             if (geminiMonitor != null) geminiMonitor.OnWake = SignalWake;
+            if (deepSeekMonitor != null) deepSeekMonitor.OnWake = SignalWake;
             if (startWorker)
             {
                 worker = new Thread(Work) { IsBackground = true, Name = "Rainbow Dash Codex metadata" };
@@ -171,6 +179,7 @@ namespace RainbowDashDesktop
             SignalQuota();
             lock (discoveryGate) { fullScanRequested = true; watcherNeedsRebuild = true; }
             if (geminiMonitor != null) geminiMonitor.RequestRefresh();
+            if (deepSeekMonitor != null) deepSeekMonitor.RequestRefresh();
             Interlocked.Exchange(ref refreshRequested, 1);
             SignalWake();
         }
@@ -245,6 +254,7 @@ namespace RainbowDashDesktop
             PetSnapshot current = Compose(active, running, transientState, transientUntil, now);
             current.CodexActiveTasks = active.Count;
             current.GeminiActiveTasks = 0;
+            current.DeepSeekActiveTasks = 0;
             current.ActiveProvider = active.Count > 0 ? "codex" : "";
             current.CodexLatestStartedUtc = active.Count > 0 ? active.Max(s => s.StartedUtc) : DateTime.MinValue;
             current.CodexOldestStartedUtc = active.Count > 0 ? active.Min(s => s.StartedUtc) : DateTime.MinValue;
@@ -261,20 +271,37 @@ namespace RainbowDashDesktop
             current.LastReadFailure = lastReadFailure;
             current.ConnectionStatus = discoveryFailed || processCheckFailed || unreadablePaths.Count > 0 ? "retrying" : running && sessions.Count > 0 ? "connected" : "waiting";
             ApplyQuota(current, now);
-            if (geminiMonitor != null)
+            if (geminiMonitor != null || deepSeekMonitor != null)
             {
-                ProviderObservation geminiObservation;
-                try { geminiObservation = geminiMonitor.Poll(now); }
-                catch (Exception error)
+                ProviderObservation geminiObservation = null;
+                if (geminiMonitor != null)
                 {
-                    geminiObservation = new ProviderObservation
+                    try { geminiObservation = geminiMonitor.Poll(now); }
+                    catch (Exception error)
                     {
-                        ConnectionStatus = "retrying",
-                        LastReadFailure = "gemini-poll: " + error.GetType().Name,
-                        LastReadFailureUtc = now
-                    };
+                        geminiObservation = new ProviderObservation
+                        {
+                            ConnectionStatus = "retrying",
+                            LastReadFailure = "gemini-poll: " + error.GetType().Name,
+                            LastReadFailureUtc = now
+                        };
+                    }
                 }
-                current = ProviderSnapshotMerger.Merge(current, geminiObservation, now);
+                ProviderObservation deepSeekObservation = null;
+                if (deepSeekMonitor != null)
+                {
+                    try { deepSeekObservation = deepSeekMonitor.Poll(now); }
+                    catch (Exception error)
+                    {
+                        deepSeekObservation = new ProviderObservation
+                        {
+                            ConnectionStatus = "retrying",
+                            LastReadFailure = "deepseek-poll: " + error.GetType().Name,
+                            LastReadFailureUtc = now
+                        };
+                    }
+                }
+                current = ProviderSnapshotMerger.Merge(current, geminiObservation, deepSeekObservation, now);
             }
             lock (gate) snapshot = current;
         }
@@ -683,6 +710,7 @@ namespace RainbowDashDesktop
             bool quotaStopped = quotaWorker == null || (quotaWorker != Thread.CurrentThread && quotaWorker.Join(1500));
             if (watcher != null) watcher.Dispose();
             if (geminiMonitor != null) { geminiMonitor.OnWake = null; geminiMonitor.Dispose(); }
+            if (deepSeekMonitor != null) { deepSeekMonitor.OnWake = null; deepSeekMonitor.Dispose(); }
             if (stopped) wake.Dispose();
             if (quotaStopped) quotaWake.Dispose();
         }

@@ -14,6 +14,7 @@ namespace RainbowDashDesktop
     {
         internal bool Running;
         internal int ActiveTasks;
+        internal bool WaitingApproval;
         internal int SessionCount;
         internal DateTime LatestStartedUtc = DateTime.MinValue;
         internal DateTime OldestStartedUtc = DateTime.MinValue;
@@ -687,54 +688,115 @@ namespace RainbowDashDesktop
     {
         internal static PetSnapshot Merge(PetSnapshot codex, ProviderObservation gemini, DateTime now)
         {
-            if (gemini == null) return codex;
+            return Merge(codex, gemini, null, now);
+        }
+
+        internal static PetSnapshot Merge(PetSnapshot codex, ProviderObservation gemini, ProviderObservation deepSeek, DateTime now)
+        {
+            if (gemini == null && deepSeek == null) return codex;
             PetSnapshot result = codex.Copy();
             bool codexRunning = codex.CodexRunning;
-            bool geminiRunning = gemini.Running;
-            result.CodexRunning = codexRunning || geminiRunning;
-            result.ActiveTasks = codex.ActiveTasks + gemini.ActiveTasks;
-            result.CodexActiveTasks = codex.ActiveTasks;
-            result.GeminiActiveTasks = gemini.ActiveTasks;
-            result.ActiveProvider = codex.ActiveTasks > 0 && gemini.ActiveTasks > 0
-                ? "both"
-                : codex.ActiveTasks > 0 ? "codex" : gemini.ActiveTasks > 0 ? "gemini" : "";
-            result.SessionCount = codex.SessionCount + gemini.SessionCount;
+            bool geminiRunning = gemini != null && gemini.Running;
+            bool deepSeekRunning = deepSeek != null && deepSeek.Running;
+            int codexActive = codex.ActiveTasks;
+            int geminiActive = gemini != null ? gemini.ActiveTasks : 0;
+            int deepSeekActive = deepSeek != null ? deepSeek.ActiveTasks : 0;
+            int geminiSessions = gemini != null ? gemini.SessionCount : 0;
+            int deepSeekSessions = deepSeek != null ? deepSeek.SessionCount : 0;
 
-            if (codexRunning && geminiRunning) result.Source = "Codex + Gemini 本地日志";
-            else if (geminiRunning) result.Source = "Gemini 本地日志";
-            else result.Source = codex.Source;
+            result.CodexRunning = codexRunning || geminiRunning || deepSeekRunning;
+            result.ActiveTasks = codexActive + geminiActive + deepSeekActive;
+            result.CodexActiveTasks = codexActive;
+            result.GeminiActiveTasks = geminiActive;
+            result.DeepSeekActiveTasks = deepSeekActive;
 
-            string codexSource = codex.ProcessSource ?? "";
-            string geminiSource = gemini.ProcessSource ?? "";
-            if (!String.IsNullOrEmpty(codexSource) && !String.IsNullOrEmpty(geminiSource))
-                result.ProcessSource = codexSource + " + " + geminiSource;
-            else if (!String.IsNullOrEmpty(geminiSource))
-                result.ProcessSource = geminiSource;
+            int activeProviderCount = (codexActive > 0 ? 1 : 0) + (geminiActive > 0 ? 1 : 0) + (deepSeekActive > 0 ? 1 : 0);
+            if (activeProviderCount >= 2) result.ActiveProvider = "both";
+            else if (codexActive > 0) result.ActiveProvider = "codex";
+            else if (geminiActive > 0) result.ActiveProvider = "gemini";
+            else if (deepSeekActive > 0) result.ActiveProvider = "deepseek";
+            else result.ActiveProvider = "";
+
+            result.SessionCount = codex.SessionCount + geminiSessions + deepSeekSessions;
+
+            if (!geminiRunning && !deepSeekRunning)
+            {
+                result.Source = codex.Source;
+            }
             else
-                result.ProcessSource = codexSource;
+            {
+                List<string> runningNames = new List<string>(3);
+                if (codexRunning) runningNames.Add("Codex");
+                if (geminiRunning) runningNames.Add("Gemini");
+                if (deepSeekRunning) runningNames.Add("DeepSeek");
+                result.Source = String.Join(" + ", runningNames.ToArray()) + " 本地日志";
+            }
 
-            if (gemini.LastObservedUtc.HasValue && (!result.LastObservedUtc.HasValue || gemini.LastObservedUtc.Value > result.LastObservedUtc.Value))
+            List<string> processSources = new List<string>(3);
+            if (!String.IsNullOrEmpty(codex.ProcessSource)) processSources.Add(codex.ProcessSource);
+            if (gemini != null && !String.IsNullOrEmpty(gemini.ProcessSource)) processSources.Add(gemini.ProcessSource);
+            if (deepSeek != null && !String.IsNullOrEmpty(deepSeek.ProcessSource)) processSources.Add(deepSeek.ProcessSource);
+            result.ProcessSource = processSources.Count > 0 ? String.Join(" + ", processSources.ToArray()) : "";
+
+            if (gemini != null && gemini.LastObservedUtc.HasValue && (!result.LastObservedUtc.HasValue || gemini.LastObservedUtc.Value > result.LastObservedUtc.Value))
                 result.LastObservedUtc = gemini.LastObservedUtc;
+            if (deepSeek != null && deepSeek.LastObservedUtc.HasValue && (!result.LastObservedUtc.HasValue || deepSeek.LastObservedUtc.Value > result.LastObservedUtc.Value))
+                result.LastObservedUtc = deepSeek.LastObservedUtc;
 
             bool codexConnected = codex.ConnectionStatus == "connected";
-            bool geminiConnected = gemini.ConnectionStatus == "connected";
-            bool codexRetrying = codex.ConnectionStatus == "retrying";
-            bool geminiRetrying = gemini.ConnectionStatus == "retrying";
-            bool codexActiveError = codexRetrying && (codexRunning || codex.SessionCount > 0 || !geminiConnected);
-            bool geminiActiveError = geminiRetrying && (geminiRunning || gemini.SessionCount > 0 || !codexConnected);
-            result.ConnectionStatus = codexActiveError || geminiActiveError ? "retrying" :
-                (codexConnected || geminiConnected ? "connected" : "waiting");
+            bool geminiConnected = gemini != null && gemini.ConnectionStatus == "connected";
+            bool deepSeekConnected = deepSeek != null && deepSeek.ConnectionStatus == "connected";
+            bool anyConnected = codexConnected || geminiConnected || deepSeekConnected;
 
-            if (geminiActiveError && !codexActiveError)
+            bool codexRetrying = codex.ConnectionStatus == "retrying";
+            bool geminiRetrying = gemini != null && gemini.ConnectionStatus == "retrying";
+            bool deepSeekRetrying = deepSeek != null && deepSeek.ConnectionStatus == "retrying";
+
+            bool codexActiveError = codexRetrying && (codexRunning || codex.SessionCount > 0 || !anyConnected);
+            bool geminiActiveError = geminiRetrying && (geminiRunning || geminiSessions > 0 || !anyConnected);
+            bool deepSeekActiveError = deepSeekRetrying && (deepSeekRunning || deepSeekSessions > 0 || !anyConnected);
+            result.ConnectionStatus = codexActiveError || geminiActiveError || deepSeekActiveError ? "retrying" :
+                (anyConnected ? "connected" : "waiting");
+
+            if (codexActiveError || geminiActiveError || deepSeekActiveError)
             {
-                result.LastReadFailure = gemini.LastReadFailure ?? "";
-                result.LastReadFailureUtc = gemini.LastReadFailureUtc;
+                bool chosen = false;
+                string failure = "";
+                DateTime? failureUtc = null;
+                if (codexActiveError)
+                {
+                    chosen = true;
+                    failure = codex.LastReadFailure ?? "";
+                    failureUtc = codex.LastReadFailureUtc;
+                }
+                if (geminiActiveError && (!chosen || (gemini.LastReadFailureUtc.HasValue && (!failureUtc.HasValue || gemini.LastReadFailureUtc.Value > failureUtc.Value))))
+                {
+                    chosen = true;
+                    failure = gemini.LastReadFailure ?? "";
+                    failureUtc = gemini.LastReadFailureUtc;
+                }
+                if (deepSeekActiveError && (!chosen || (deepSeek.LastReadFailureUtc.HasValue && (!failureUtc.HasValue || deepSeek.LastReadFailureUtc.Value > failureUtc.Value))))
+                {
+                    failure = deepSeek.LastReadFailure ?? "";
+                    failureUtc = deepSeek.LastReadFailureUtc;
+                }
+                result.LastReadFailure = failure;
+                result.LastReadFailureUtc = failureUtc;
             }
-            else if (!codexActiveError && gemini.LastReadFailureUtc.HasValue &&
-                (!codex.LastReadFailureUtc.HasValue || gemini.LastReadFailureUtc.Value > codex.LastReadFailureUtc.Value))
+            else
             {
-                result.LastReadFailure = gemini.LastReadFailure ?? "";
-                result.LastReadFailureUtc = gemini.LastReadFailureUtc;
+                if (gemini != null && gemini.LastReadFailureUtc.HasValue &&
+                    (!result.LastReadFailureUtc.HasValue || gemini.LastReadFailureUtc.Value > result.LastReadFailureUtc.Value))
+                {
+                    result.LastReadFailure = gemini.LastReadFailure ?? "";
+                    result.LastReadFailureUtc = gemini.LastReadFailureUtc;
+                }
+                if (deepSeek != null && deepSeek.LastReadFailureUtc.HasValue &&
+                    (!result.LastReadFailureUtc.HasValue || deepSeek.LastReadFailureUtc.Value > result.LastReadFailureUtc.Value))
+                {
+                    result.LastReadFailure = deepSeek.LastReadFailure ?? "";
+                    result.LastReadFailureUtc = deepSeek.LastReadFailureUtc;
+                }
             }
 
             string codexTermState = !String.IsNullOrEmpty(codex.CodexTransientState)
@@ -749,91 +811,111 @@ namespace RainbowDashDesktop
             DateTime codexTermAt = !String.IsNullOrEmpty(codex.CodexTransientState) ? codex.CodexTransientAt : codexTermStarted;
             bool codexTermValid = !String.IsNullOrEmpty(codexTermState) && now < codexTermUntil;
 
-            string geminiTermState = gemini.TransientState;
-            DateTime geminiTermUntil = gemini.TransientUntil;
-            DateTime geminiTermStarted = !String.IsNullOrEmpty(geminiTermState)
-                ? geminiTermUntil.AddSeconds(geminiTermState == "interrupted" ? -8 : -6)
-                : DateTime.MinValue;
-            DateTime geminiTermAt = gemini.TransientAt;
-            bool geminiTermValid = !String.IsNullOrEmpty(geminiTermState) && now < geminiTermUntil;
-
+            string termProvider = null;
             string termState = null;
             DateTime termStarted = DateTime.MinValue;
             DateTime termUntil = DateTime.MinValue;
-            bool termIsGemini = false;
-            if (codexTermValid && geminiTermValid)
+            DateTime termAt = DateTime.MinValue;
+
+            if (codexTermValid)
             {
-                if (geminiTermAt > codexTermAt || (geminiTermAt == codexTermAt && geminiTermStarted > codexTermStarted))
-                {
-                    termState = geminiTermState;
-                    termStarted = geminiTermStarted;
-                    termUntil = geminiTermUntil;
-                    termIsGemini = true;
-                }
-                else
-                {
-                    termState = codexTermState;
-                    termStarted = codexTermStarted;
-                    termUntil = codexTermUntil;
-                }
-            }
-            else if (geminiTermValid)
-            {
-                termState = geminiTermState;
-                termStarted = geminiTermStarted;
-                termUntil = geminiTermUntil;
-                termIsGemini = true;
-            }
-            else if (codexTermValid)
-            {
+                termProvider = "codex";
                 termState = codexTermState;
                 termStarted = codexTermStarted;
                 termUntil = codexTermUntil;
+                termAt = codexTermAt;
+            }
+            if (gemini != null && !String.IsNullOrEmpty(gemini.TransientState) && now < gemini.TransientUntil)
+            {
+                DateTime candidateStarted = gemini.TransientUntil.AddSeconds(gemini.TransientState == "interrupted" ? -8 : -6);
+                DateTime candidateAt = gemini.TransientAt;
+                if (termProvider == null || candidateAt > termAt || (candidateAt == termAt && candidateStarted > termStarted))
+                {
+                    termProvider = "gemini";
+                    termState = gemini.TransientState;
+                    termStarted = candidateStarted;
+                    termUntil = gemini.TransientUntil;
+                    termAt = candidateAt;
+                }
+            }
+            if (deepSeek != null && !String.IsNullOrEmpty(deepSeek.TransientState) && now < deepSeek.TransientUntil)
+            {
+                DateTime candidateStarted = deepSeek.TransientUntil.AddSeconds(deepSeek.TransientState == "interrupted" ? -8 : -6);
+                DateTime candidateAt = deepSeek.TransientAt;
+                if (termProvider == null || candidateAt > termAt || (candidateAt == termAt && candidateStarted > termStarted))
+                {
+                    termProvider = "deepseek";
+                    termState = deepSeek.TransientState;
+                    termStarted = candidateStarted;
+                    termUntil = deepSeek.TransientUntil;
+                    termAt = candidateAt;
+                }
             }
 
             DateTime codexLatestStart = DateTime.MinValue;
-            if (codex.ActiveTasks > 0)
+            if (codexActive > 0)
             {
                 if (codex.CodexLatestStartedUtc > DateTime.MinValue) codexLatestStart = codex.CodexLatestStartedUtc;
                 else if (codex.State == "received") codexLatestStart = now;
                 else codexLatestStart = now.AddSeconds(-3);
             }
-            DateTime geminiLatestStart = gemini.ActiveTasks > 0 ? gemini.LatestStartedUtc : DateTime.MinValue;
-            DateTime latestStart = codexLatestStart >= geminiLatestStart ? codexLatestStart : geminiLatestStart;
+            DateTime geminiLatestStart = geminiActive > 0 ? gemini.LatestStartedUtc : DateTime.MinValue;
+            DateTime deepSeekLatestStart = deepSeekActive > 0 ? deepSeek.LatestStartedUtc : DateTime.MinValue;
+            DateTime latestStart = codexLatestStart;
+            if (geminiLatestStart > latestStart) latestStart = geminiLatestStart;
+            if (deepSeekLatestStart > latestStart) latestStart = deepSeekLatestStart;
 
             DateTime codexOldestStart = DateTime.MinValue;
-            if (codex.ActiveTasks > 0)
+            if (codexActive > 0)
             {
                 if (codex.CodexOldestStartedUtc > DateTime.MinValue) codexOldestStart = codex.CodexOldestStartedUtc;
                 else if (codex.OldestActiveStartedUtc.HasValue && codex.OldestActiveStartedUtc.Value > DateTime.MinValue) codexOldestStart = codex.OldestActiveStartedUtc.Value;
                 else codexOldestStart = codexLatestStart;
             }
             DateTime geminiOldestStart = DateTime.MinValue;
-            if (gemini.ActiveTasks > 0)
+            if (geminiActive > 0)
             {
                 if (gemini.OldestStartedUtc > DateTime.MinValue) geminiOldestStart = gemini.OldestStartedUtc;
                 else if (gemini.LatestStartedUtc > DateTime.MinValue) geminiOldestStart = gemini.LatestStartedUtc;
+            }
+            DateTime deepSeekOldestStart = DateTime.MinValue;
+            if (deepSeekActive > 0)
+            {
+                if (deepSeek.OldestStartedUtc > DateTime.MinValue) deepSeekOldestStart = deepSeek.OldestStartedUtc;
+                else if (deepSeek.LatestStartedUtc > DateTime.MinValue) deepSeekOldestStart = deepSeek.LatestStartedUtc;
             }
             DateTime? oldestStart = null;
             if (codexOldestStart > DateTime.MinValue) oldestStart = codexOldestStart;
             if (geminiOldestStart > DateTime.MinValue && (!oldestStart.HasValue || geminiOldestStart < oldestStart.Value))
                 oldestStart = geminiOldestStart;
+            if (deepSeekOldestStart > DateTime.MinValue && (!oldestStart.HasValue || deepSeekOldestStart < oldestStart.Value))
+                oldestStart = deepSeekOldestStart;
             result.OldestActiveStartedUtc = result.ActiveTasks > 0 ? oldestStart : null;
 
             ProviderTaskEvent codexEvent = codex.CodexTerminalEvent;
-            ProviderTaskEvent geminiEvent = gemini.LastTerminalEvent;
+            ProviderTaskEvent geminiEvent = gemini != null ? gemini.LastTerminalEvent : null;
+            ProviderTaskEvent deepSeekEvent = deepSeek != null ? deepSeek.LastTerminalEvent : null;
             result.CodexTerminalEvent = codexEvent;
             result.GeminiTerminalEvent = geminiEvent;
-            if (codexEvent != null && geminiEvent != null)
+            result.DeepSeekTerminalEvent = deepSeekEvent;
+
+            ProviderTaskEvent latestEvent = null;
+            ProviderTaskEvent[] events = new ProviderTaskEvent[] { codexEvent, geminiEvent, deepSeekEvent };
+            for (int i = 0; i < events.Length; i++)
             {
-                if (geminiEvent.OccurredUtc > codexEvent.OccurredUtc) result.LatestTerminalEvent = geminiEvent;
-                else if (codexEvent.OccurredUtc > geminiEvent.OccurredUtc) result.LatestTerminalEvent = codexEvent;
-                else result.LatestTerminalEvent = termIsGemini ? geminiEvent : codexEvent;
+                ProviderTaskEvent candidate = events[i];
+                if (candidate == null) continue;
+                if (latestEvent == null || candidate.OccurredUtc > latestEvent.OccurredUtc)
+                {
+                    latestEvent = candidate;
+                }
+                else if (candidate.OccurredUtc == latestEvent.OccurredUtc && !String.IsNullOrEmpty(termProvider) &&
+                    String.Equals(candidate.Provider, termProvider, StringComparison.OrdinalIgnoreCase))
+                {
+                    latestEvent = candidate;
+                }
             }
-            else
-            {
-                result.LatestTerminalEvent = geminiEvent ?? codexEvent;
-            }
+            result.LatestTerminalEvent = latestEvent;
 
             bool briefTerminal = !String.IsNullOrEmpty(termState) && now < termUntil &&
                 (result.ActiveTasks == 0 || (now < termStarted.AddSeconds(3) && latestStart < termStarted));
@@ -841,8 +923,10 @@ namespace RainbowDashDesktop
             if (briefTerminal)
             {
                 result.State = termState;
-                if (termIsGemini)
+                if (termProvider == "gemini")
                     result.Detail = termState == "completed" ? "Gemini 任务完成！" : "Gemini 任务已中断，随时再出发";
+                else if (termProvider == "deepseek")
+                    result.Detail = termState == "completed" ? "DeepSeek 任务完成！" : "DeepSeek 任务已中断，随时再出发";
                 else
                     result.Detail = termState == "completed" ? "任务完成！" : "任务已中断，随时再出发";
                 if (result.ActiveTasks > 0)
@@ -850,20 +934,41 @@ namespace RainbowDashDesktop
             }
             else if (result.ActiveTasks > 0)
             {
-                result.State = latestStart > now.AddSeconds(-2) ? "received" : "working";
-                bool hasCodex = codex.ActiveTasks > 0;
-                bool hasGemini = gemini.ActiveTasks > 0;
-                if (hasCodex && hasGemini)
+                bool deepSeekWaitingOnly = deepSeek != null && deepSeekActive > 0 && deepSeek.WaitingApproval &&
+                    codexActive == 0 && geminiActive == 0;
+                if (latestStart > now.AddSeconds(-2))
+                    result.State = "received";
+                else if (deepSeekWaitingOnly)
+                    result.State = "waiting";
+                else
+                    result.State = "working";
+
+                if (result.State == "waiting")
                 {
-                    result.Detail = result.State == "received"
-                        ? "收到任务，准备起飞！（Codex + Gemini）"
-                        : "正在处理 " + result.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个任务（Codex + Gemini）";
+                    result.Detail = "DeepSeek 正在等你确认操作";
                 }
-                else if (hasGemini)
+                else if (activeProviderCount >= 2)
+                {
+                    List<string> activeNames = new List<string>(3);
+                    if (codexActive > 0) activeNames.Add("Codex");
+                    if (geminiActive > 0) activeNames.Add("Gemini");
+                    if (deepSeekActive > 0) activeNames.Add("DeepSeek");
+                    string joined = String.Join(" + ", activeNames.ToArray());
+                    result.Detail = result.State == "received"
+                        ? "收到任务，准备起飞！（" + joined + "）"
+                        : "正在处理 " + result.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个任务（" + joined + "）";
+                }
+                else if (geminiActive > 0)
                 {
                     result.Detail = result.State == "received"
                         ? "收到 Gemini 任务，准备起飞！"
                         : "正在处理 " + result.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个 Gemini 任务";
+                }
+                else if (deepSeekActive > 0)
+                {
+                    result.Detail = result.State == "received"
+                        ? "收到 DeepSeek 任务，准备起飞！"
+                        : "正在处理 " + result.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个 DeepSeek 任务";
                 }
                 else
                 {
@@ -875,7 +980,7 @@ namespace RainbowDashDesktop
             else
             {
                 result.State = "idle";
-                result.Detail = result.CodexRunning ? "待机中，等你派任务" : "等待 Codex / Gemini 启动";
+                result.Detail = result.CodexRunning ? "待机中，等你派任务" : "等待 Codex / Gemini / DeepSeek 启动";
             }
             return result;
         }
@@ -886,14 +991,18 @@ namespace RainbowDashDesktop
             if (snapshot.ConnectionStatus == "connected")
             {
                 string source = snapshot.ProcessSource ?? "";
-                bool hasGemini = source.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool hasCodex = source.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     source.IndexOf("ChatGPT", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (hasGemini && hasCodex) return "本机 ChatGPT / Codex · Gemini 状态已同步";
-                if (hasGemini) return "本机 Gemini 状态已同步";
-                return "本机 ChatGPT / Codex 状态已同步";
+                bool hasGemini = source.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasDeepSeek = source.IndexOf("DeepSeek", StringComparison.OrdinalIgnoreCase) >= 0;
+                List<string> labels = new List<string>(3);
+                if (hasCodex) labels.Add("ChatGPT / Codex");
+                if (hasGemini) labels.Add("Gemini");
+                if (hasDeepSeek) labels.Add("DeepSeek");
+                if (labels.Count == 0) labels.Add("ChatGPT / Codex");
+                return "本机 " + String.Join(" · ", labels.ToArray()) + " 状态已同步";
             }
-            return snapshot.CodexRunning ? "正在同步本机任务状态…" : "等待本机 ChatGPT / Codex / Gemini 启动";
+            return snapshot.CodexRunning ? "正在同步本机任务状态…" : "等待本机 ChatGPT / Codex / Gemini / DeepSeek 启动";
         }
     }
 }
