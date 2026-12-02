@@ -141,23 +141,36 @@ namespace RainbowDashDesktop
             source = clip.Frames[Math.Max(0, Math.Min(clip.Frames.Count - 1, frame))];
         }
 
-        private void AddPetControlMenuItems(ContextMenu menu)
+        private void AddPetControlMenuItems(MenuItem parent, ContextMenu rootMenu)
         {
-            MenuItem dock = new MenuItem { Header = "收边" };
-            dock.Click += delegate { DockPetForControls(); };
+            MenuItem dockToggle = new MenuItem { Header = "收边" };
+            dockToggle.Click += delegate
+            {
+                if (IsDocked && !dockLeaving)
+                {
+                    UserIntervened();
+                    ExpandDockAnimated(true);
+                }
+                else
+                {
+                    DockPetForControls();
+                }
+            };
             MenuItem cycle = new MenuItem { Header = "切换显示状态", ToolTip = "依次展开、收边和隐藏" };
             cycle.Click += delegate { CyclePetVisibility(); };
             MenuItem reduce = new MenuItem { Header = "减少动效", IsCheckable = true, IsChecked = ReduceMotionEnabled };
             reduce.Click += delegate { SetReduceMotion(reduce.IsChecked); };
-            menu.Opened += delegate
+            Action syncState = delegate
             {
-                dock.IsEnabled = !IsDocked || dockLeaving;
+                dockToggle.Header = IsDocked && !dockLeaving ? "展开云宝" : "收边";
                 cycle.InputGestureText = visibilityHotkeyWindow != IntPtr.Zero ? VisibilityHotkeyDisplay : "";
                 reduce.IsChecked = ReduceMotionEnabled;
             };
-            menu.Items.Add(dock);
-            menu.Items.Add(cycle);
-            menu.Items.Add(reduce);
+            rootMenu.Opened += delegate { syncState(); };
+            parent.SubmenuOpened += delegate { syncState(); };
+            parent.Items.Add(dockToggle);
+            parent.Items.Add(cycle);
+            parent.Items.Add(reduce);
         }
 
         private void AddPetControlTrayItems(Forms.ContextMenuStrip menu)

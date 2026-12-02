@@ -533,18 +533,24 @@ internal static class CompanionBondTests
 
                 ContextMenu menu = ((FrameworkElement)Field(window, "root")).ContextMenu;
                 MenuItem[] topItems = menu.Items.OfType<MenuItem>().ToArray();
-                Check(topItems.Any(m => (string)m.Header == "多久后睡觉") &&
-                    topItems.Any(m => (string)m.Header == "预览专属动画") &&
-                    topItems.Any(m => (string)m.Header == "让云宝休息睡觉") &&
-                    topItems.Any(m => (string)m.Header == "云宝的个性表现") &&
+                Check(topItems.Any(m => (string)m.Header == "额度") &&
+                    topItems.Any(m => (string)m.Header == "和云宝互动") &&
+                    topItems.Any(m => (string)m.Header == "专注冲刺（番茄钟）") &&
+                    topItems.Any(m => (string)m.Header == "休息与睡眠") &&
+                    topItems.Any(m => (string)m.Header == "行为与陪伴") &&
+                    topItems.Any(m => (string)m.Header == "窗口与显示") &&
+                    topItems.Any(m => (string)m.Header == "检查更新") &&
                     !topItems.Any(m => (string)m.Header == "预览休息状态"),
-                    "All existing test-critical context menu items remain intact.");
+                    "Grouped top-level context menu exposes clean categories and Check Updates.");
 
                 MenuItem interactMenu = topItems.Single(m => (string)m.Header == "和云宝互动");
                 string[] interactHeaders = interactMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
                 Check(interactHeaders.Contains("和云宝碰蹄") && interactHeaders.Contains("递一杯苹果酒") &&
-                    interactHeaders.Contains("夸她“酷上 20%”"),
-                    "Interact menu exposes Brohoof, Apple Cider, and 20% Cooler rituals.");
+                    interactHeaders.Contains("夸她“酷上 20%”") &&
+                    interactHeaders.Contains("云宝的小动作") &&
+                    interactHeaders.Contains("预览专属动画") &&
+                    interactHeaders.Contains("查看今日陪伴与战报"),
+                    "Interact menu exposes Brohoof, Apple Cider, 20% Cooler, actions, previews, and summary.");
 
                 MenuItem focusSprintMenu = topItems.Single(m => (string)m.Header == "专注冲刺（番茄钟）");
                 string[] sprintHeaders = focusSprintMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
@@ -552,14 +558,11 @@ internal static class CompanionBondTests
                     sprintHeaders.Contains("开始 45 分钟冲刺") && sprintHeaders.Contains("结束当前冲刺"),
                     "Focus sprint menu exposes 15/25/45 minute presets and cancel item.");
 
-                Check(topItems.Any(m => (string)m.Header == "查看今日陪伴与战报"),
-                    "Context menu exposes companion summary entry.");
-
-                MenuItem careMenu = topItems.Single(m => (string)m.Header == "陪伴与提醒");
+                MenuItem careMenu = topItems.Single(m => (string)m.Header == "行为与陪伴");
                 string[] careHeaders = careMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
                 Check(careHeaders.Contains("久坐与休息提醒") && careHeaders.Contains("时段问候与回来打招呼") &&
                     careHeaders.Contains("轻柔互动音效") && careHeaders.Contains("试听轻柔提示音"),
-                    "Companion care menu exposes break reminder, greetings, sound toggle, and sound preview.");
+                    "Behavior and companion menu exposes break reminder, greetings, sound toggle, and sound preview.");
 
                 MenuItem breakSubmenu = careMenu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "久坐与休息提醒");
                 int[] breakTags = breakSubmenu.Items.OfType<MenuItem>().Select(m => (int)m.Tag).ToArray();

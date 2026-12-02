@@ -2064,28 +2064,26 @@ namespace RainbowDashDesktop
                 long now = interactionClock.ElapsedMilliseconds;
                 rest.NotifyInteraction(RestAttentionKind.Menu, now); AdvanceRestState(now);
             }));
+
             MenuItem title = new MenuItem { Header = "云宝 · Rainbow Dash", IsEnabled = false };
             menu.Items.Add(title);
+            menu.Items.Add(new Separator());
+
+            MenuItem quotaMenu = new MenuItem { Header = "额度" };
             MenuItem refresh = new MenuItem { Header = "刷新额度" };
-            refresh.Click += delegate { RefreshQuota(); }; menu.Items.Add(refresh);
+            refresh.Click += delegate { RefreshQuota(); };
             MenuItem quotaDetails = new MenuItem { Header = "查看额度详情" };
-            quotaDetails.Click += delegate { OpenQuotaDetails(); }; menu.Items.Add(quotaDetails);
+            quotaDetails.Click += delegate { OpenQuotaDetails(); };
             MenuItem collapse = new MenuItem { Header = "显示 / 隐藏额度圆环" };
-            collapse.Click += delegate { ToggleQuota(); }; menu.Items.Add(collapse);
-            MenuItem expand = new MenuItem { Header = "展开云宝" };
-            expand.Click += delegate { UserIntervened(); ExpandDockAnimated(true); }; menu.Items.Add(expand);
-            MenuItem sleep = new MenuItem { Header = "让云宝休息睡觉", ToolTip = "立即入睡，任务变化或互动时醒来；任务和额度继续同步" };
-            sleep.Click += delegate(object sender, RoutedEventArgs e) { LetPetSleep(); e.Handled = true; };
-            menu.Items.Add(sleep);
-            focusMenu = new MenuItem { Header = "专注模式", IsCheckable = true, IsChecked = settings.ManualFocus };
-            focusMenu.Click += delegate { SetManualFocus(focusMenu.IsChecked); }; menu.Items.Add(focusMenu);
-            MenuItem autoFocus = new MenuItem { Header = "全屏时自动收边", IsCheckable = true, IsChecked = settings.AutoFocusWhenFullscreen };
-            autoFocus.Click += delegate { settings.AutoFocusWhenFullscreen = autoFocus.IsChecked; UpdateFocusMode(false); SaveSettings(); }; menu.Items.Add(autoFocus);
-            MenuItem clickThrough = new MenuItem { Header = "透明空白可以点穿", IsCheckable = true, IsChecked = settings.TransparentClickThrough };
-            clickThrough.Click += delegate { settings.TransparentClickThrough = clickThrough.IsChecked; UpdateInteraction(); SaveSettings(); }; menu.Items.Add(clickThrough);
-            MenuItem nearby = new MenuItem { Header = "靠近时看向鼠标", IsCheckable = true, IsChecked = settings.NearbyGaze };
-            nearby.Click += delegate { settings.NearbyGaze = nearby.IsChecked; gaze.Reset(interactionClock.ElapsedMilliseconds); SaveSettings(); }; menu.Items.Add(nearby);
-            MenuItem personalityMenu = new MenuItem { Header = "云宝的小动作" };
+            collapse.Click += delegate { ToggleQuota(); };
+            quotaMenu.Items.Add(refresh);
+            quotaMenu.Items.Add(quotaDetails);
+            quotaMenu.Items.Add(collapse);
+            menu.Items.Add(quotaMenu);
+
+            MenuItem interactMenu = BuildCompanionInteractMenu();
+            interactMenu.Items.Add(new Separator());
+            MenuItem actionsMenu = new MenuItem { Header = "云宝的小动作" };
             string[][] primaryActions = new string[][] {
                 new string[] { "hair", "甩一下刘海" },
                 new string[] { "preen", "整理羽毛" },
@@ -2096,17 +2094,15 @@ namespace RainbowDashDesktop
                 string name = primaryActions[i][0];
                 MenuItem entry = new MenuItem { Header = primaryActions[i][1] };
                 entry.Click += delegate { UserIntervened(); if (IsDocked) ExpandDock(false); StartEnhancedAction(name, false); PostponeIdleBehavior(interactionClock.ElapsedMilliseconds); };
-                personalityMenu.Items.Add(entry);
+                actionsMenu.Items.Add(entry);
             }
-            personalityMenu.Items.Add(new Separator());
+            actionsMenu.Items.Add(new Separator());
             string[][] extraActions = new string[][] {
                 new string[] { "wing-stretch", "展翅热身" },
                 new string[] { "impatient", "不耐烦刨蹄" },
                 new string[] { "hover-kick", "低空悬停踢云" },
                 new string[] { "sneak-read", "偷看《无畏天马》" },
                 new string[] { "yawn", "打哈欠强撑" },
-                new string[] { "cider", "捧杯喝苹果酒" },
-                new string[] { "salute", "闪电飞马敬礼" },
                 new string[] { "ear-tail", "耳朵听风摆尾" },
                 new string[] { "sleep-roll", "云上翻身蹬腿" }
             };
@@ -2122,42 +2118,10 @@ namespace RainbowDashDesktop
                     StartEnhancedAction(name, false);
                     PostponeIdleBehavior(now);
                 };
-                personalityMenu.Items.Add(entry);
+                actionsMenu.Items.Add(entry);
             }
-            MenuItem lowFrequency = new MenuItem { Header = "待机时偶尔做小动作", IsCheckable = true, IsChecked = settings.PersonalityActions };
-            lowFrequency.Click += delegate { settings.PersonalityActions = lowFrequency.IsChecked; SaveSettings(); };
-            personalityMenu.Items.Add(new Separator()); personalityMenu.Items.Add(lowFrequency); menu.Items.Add(personalityMenu);
-            menu.Items.Add(BuildPatrolMenu());
-            menu.Items.Add(BuildRainbowPersonaMenu());
-            menu.Items.Add(BuildCompanionInteractMenu());
-            menu.Items.Add(BuildFocusSprintMenu());
-            menu.Items.Add(BuildCompanionSummaryMenuItem());
-            menu.Items.Add(BuildCompanionCareMenu());
-            AddPetControlMenuItems(menu);
-            MenuItem sleepDelay = new MenuItem { Header = "多久后睡觉" };
-            foreach (int item in new int[] { 3, 5, 10, 0 })
-            {
-                int minutes = item;
-                MenuItem entry = new MenuItem { Header = minutes == 0 ? "不自动睡觉" : minutes.ToString(CultureInfo.InvariantCulture) + " 分钟没互动后",
-                    IsCheckable = true, IsChecked = settings.SleepDelayMinutes == minutes, Tag = minutes };
-                entry.Click += delegate
-                {
-                    settings.SleepDelayMinutes = minutes;
-                    rest.Configure(minutes * 60000L, interactionClock.ElapsedMilliseconds);
-                    foreach (MenuItem other in sleepDelay.Items) other.IsChecked = (int)other.Tag == minutes;
-                    SaveSettings(); AdvanceAnimation();
-                };
-                sleepDelay.Items.Add(entry);
-            }
-            menu.Items.Add(sleepDelay);
-            MenuItem dockEnabled = new MenuItem { Header = "拖到边缘时躲藏", IsCheckable = true, IsChecked = settings.EdgeDockingEnabled };
-            dockEnabled.Click += delegate
-            {
-                settings.EdgeDockingEnabled = dockEnabled.IsChecked;
-                if (!settings.EdgeDockingEnabled) ExpandDock(true);
-                SaveSettings();
-            };
-            menu.Items.Add(dockEnabled);
+            interactMenu.Items.Add(actionsMenu);
+
             MenuItem preview = new MenuItem { Header = "预览专属动画" };
             foreach (string item in states.Where(delegate(string state) { return state != "idle"; }))
             {
@@ -2176,10 +2140,69 @@ namespace RainbowDashDesktop
             }
             MenuItem automatic = new MenuItem { Header = "恢复任务状态" };
             automatic.Click += delegate { manualRestPreview = null; manualState = null; manualInteraction = false; Poll(); };
-            preview.Items.Add(new Separator()); preview.Items.Add(automatic); menu.Items.Add(preview);
             MenuItem repeatPreview = new MenuItem { Header = "手动预览时循环动作", IsCheckable = true, IsChecked = false };
             repeatPreview.Click += delegate { manualPreviewLoop = repeatPreview.IsChecked; };
+            preview.Items.Add(new Separator());
+            preview.Items.Add(automatic);
             preview.Items.Add(repeatPreview);
+            interactMenu.Items.Add(preview);
+            interactMenu.Items.Add(BuildTestRainboomMenuItem());
+            interactMenu.Items.Add(new Separator());
+            interactMenu.Items.Add(BuildCompanionSummaryMenuItem());
+            menu.Items.Add(interactMenu);
+
+            menu.Items.Add(BuildFocusSprintMenu());
+
+            MenuItem restMenu = new MenuItem { Header = "休息与睡眠" };
+            MenuItem sleep = new MenuItem { Header = "让云宝休息睡觉", ToolTip = "立即入睡，任务变化或互动时醒来；任务和额度继续同步" };
+            sleep.Click += delegate(object sender, RoutedEventArgs e) { LetPetSleep(); e.Handled = true; };
+            MenuItem sleepDelay = new MenuItem { Header = "多久后睡觉" };
+            foreach (int item in new int[] { 3, 5, 10, 0 })
+            {
+                int minutes = item;
+                MenuItem entry = new MenuItem { Header = minutes == 0 ? "不自动睡觉" : minutes.ToString(CultureInfo.InvariantCulture) + " 分钟没互动后",
+                    IsCheckable = true, IsChecked = settings.SleepDelayMinutes == minutes, Tag = minutes };
+                entry.Click += delegate
+                {
+                    settings.SleepDelayMinutes = minutes;
+                    rest.Configure(minutes * 60000L, interactionClock.ElapsedMilliseconds);
+                    foreach (MenuItem other in sleepDelay.Items) other.IsChecked = (int)other.Tag == minutes;
+                    SaveSettings(); AdvanceAnimation();
+                };
+                sleepDelay.Items.Add(entry);
+            }
+            restMenu.Items.Add(sleep);
+            restMenu.Items.Add(BuildPreviewTankMenuItem());
+            restMenu.Items.Add(new Separator());
+            restMenu.Items.Add(sleepDelay);
+            menu.Items.Add(restMenu);
+
+            MenuItem behaviorMenu = new MenuItem { Header = "行为与陪伴" };
+            MenuItem nearby = new MenuItem { Header = "靠近时看向鼠标", IsCheckable = true, IsChecked = settings.NearbyGaze };
+            nearby.Click += delegate { settings.NearbyGaze = nearby.IsChecked; gaze.Reset(interactionClock.ElapsedMilliseconds); SaveSettings(); };
+            MenuItem lowFrequency = new MenuItem { Header = "待机时偶尔做小动作", IsCheckable = true, IsChecked = settings.PersonalityActions };
+            lowFrequency.Click += delegate { settings.PersonalityActions = lowFrequency.IsChecked; SaveSettings(); };
+            MenuItem patrolItem = BuildPatrolMenu();
+            behaviorMenu.SubmenuOpened += delegate
+            {
+                nearby.IsChecked = settings.NearbyGaze;
+                lowFrequency.IsChecked = settings.PersonalityActions;
+                patrolItem.IsChecked = settings.AutonomousPatrol;
+            };
+            behaviorMenu.Items.Add(nearby);
+            behaviorMenu.Items.Add(lowFrequency);
+            behaviorMenu.Items.Add(patrolItem);
+            AddRainbowPersonaBehaviorItems(behaviorMenu);
+            behaviorMenu.Items.Add(new Separator());
+            AddCompanionCareMenuItems(behaviorMenu);
+            menu.Items.Add(behaviorMenu);
+
+            MenuItem windowMenu = new MenuItem { Header = "窗口与显示" };
+            focusMenu = new MenuItem { Header = "专注模式", IsCheckable = true, IsChecked = settings.ManualFocus };
+            focusMenu.Click += delegate { SetManualFocus(focusMenu.IsChecked); };
+            windowMenu.Items.Add(focusMenu);
+            AddPetControlMenuItems(windowMenu, menu);
+            windowMenu.Items.Add(new Separator());
             MenuItem scale = new MenuItem { Header = "桌宠大小" };
             foreach (double item in new double[] { .8, 1.0, 1.25, 1.5 })
             {
@@ -2195,14 +2218,44 @@ namespace RainbowDashDesktop
                 };
                 scale.Items.Add(entry);
             }
-            menu.Items.Add(scale);
             MenuItem top = new MenuItem { Header = "保持置顶", IsCheckable = true, IsChecked = settings.KeepOnTop };
-            top.Click += delegate { SetKeepOnTop(top.IsChecked); }; menu.Items.Add(top);
+            top.Click += delegate { SetKeepOnTop(top.IsChecked); };
+            MenuItem clickThrough = new MenuItem { Header = "透明空白可以点穿", IsCheckable = true, IsChecked = settings.TransparentClickThrough };
+            clickThrough.Click += delegate { settings.TransparentClickThrough = clickThrough.IsChecked; UpdateInteraction(); SaveSettings(); };
+            MenuItem dockEnabled = new MenuItem { Header = "拖到边缘时躲藏", IsCheckable = true, IsChecked = settings.EdgeDockingEnabled };
+            dockEnabled.Click += delegate
+            {
+                settings.EdgeDockingEnabled = dockEnabled.IsChecked;
+                if (!settings.EdgeDockingEnabled) ExpandDock(true);
+                SaveSettings();
+            };
+            MenuItem autoFocus = new MenuItem { Header = "全屏时自动收边", IsCheckable = true, IsChecked = settings.AutoFocusWhenFullscreen };
+            autoFocus.Click += delegate { settings.AutoFocusWhenFullscreen = autoFocus.IsChecked; UpdateFocusMode(false); SaveSettings(); };
+            windowMenu.SubmenuOpened += delegate
+            {
+                focusMenu.IsChecked = settings.ManualFocus;
+                top.IsChecked = settings.KeepOnTop;
+                clickThrough.IsChecked = settings.TransparentClickThrough;
+                dockEnabled.IsChecked = settings.EdgeDockingEnabled;
+                autoFocus.IsChecked = settings.AutoFocusWhenFullscreen;
+            };
+            windowMenu.Items.Add(scale);
+            windowMenu.Items.Add(top);
+            windowMenu.Items.Add(clickThrough);
+            windowMenu.Items.Add(dockEnabled);
+            windowMenu.Items.Add(autoFocus);
+            menu.Items.Add(windowMenu);
+
             menu.Items.Add(new Separator());
+            MenuItem checkUpdates = new MenuItem { Header = "检查更新", ToolTip = "检查项目仓库或本地源码更新，并自动编译重启云宝" };
+            checkUpdates.Click += delegate { CheckForProjectUpdates(); };
+            menu.Items.Add(checkUpdates);
             MenuItem hide = new MenuItem { Header = "隐藏到托盘" };
-            hide.Click += delegate { Hide(); }; menu.Items.Add(hide);
+            hide.Click += delegate { Hide(); };
+            menu.Items.Add(hide);
             MenuItem exit = new MenuItem { Header = "退出云宝" };
-            exit.Click += delegate { Application.Current.Shutdown(); }; menu.Items.Add(exit);
+            exit.Click += delegate { Application.Current.Shutdown(); };
+            menu.Items.Add(exit);
             return menu;
         }
 
@@ -2235,19 +2288,22 @@ namespace RainbowDashDesktop
                 }
                 tray.Icon = trayIcon ?? Drawing.SystemIcons.Application;
                 Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
-                menu.Items.Add("显示云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Restore)); });
-                menu.Items.Add("展开云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Restore)); });
-                menu.Items.Add("查看额度详情", null, delegate { Dispatcher.BeginInvoke(new Action(OpenQuotaDetails)); });
+                menu.Items.Add("显示 / 展开云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Restore)); });
+                Forms.ToolStripMenuItem quotaTray = new Forms.ToolStripMenuItem("额度");
+                quotaTray.DropDownItems.Add("刷新额度", null, delegate { Dispatcher.BeginInvoke(new Action(RefreshQuota)); });
+                quotaTray.DropDownItems.Add("查看额度详情", null, delegate { Dispatcher.BeginInvoke(new Action(OpenQuotaDetails)); });
+                quotaTray.DropDownItems.Add("显示 / 隐藏额度圆环", null, delegate { Dispatcher.BeginInvoke(new Action(ToggleQuota)); });
+                menu.Items.Add(quotaTray);
                 menu.Items.Add("查看今日陪伴与战报", null, delegate { Dispatcher.BeginInvoke(new Action(OpenCompanionSummary)); });
-                menu.Items.Add("刷新额度", null, delegate { Dispatcher.BeginInvoke(new Action(RefreshQuota)); });
                 Forms.ToolStripMenuItem focusItem = new Forms.ToolStripMenuItem("专注模式") { Checked = settings.ManualFocus, CheckOnClick = true };
                 focusItem.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate { SetManualFocus(focusItem.Checked); })); };
                 menu.Opening += delegate { NotifyRestInteraction(RestAttentionKind.Menu); focusItem.Checked = settings.ManualFocus; };
                 menu.ItemClicked += delegate { long now = interactionClock.ElapsedMilliseconds; rest.NotifyInteraction(RestAttentionKind.Menu, now); AdvanceRestState(now); };
                 menu.Items.Add(focusItem);
                 AddPetControlTrayItems(menu);
-                menu.Items.Add("隐藏云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Hide)); });
                 menu.Items.Add(new Forms.ToolStripSeparator());
+                menu.Items.Add("检查更新", null, delegate { Dispatcher.BeginInvoke(new Action(CheckForProjectUpdates)); });
+                menu.Items.Add("隐藏云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Hide)); });
                 menu.Items.Add("退出", null, delegate { Dispatcher.BeginInvoke(new Action(delegate { Application.Current.Shutdown(); })); });
                 tray.ContextMenuStrip = menu;
                 tray.DoubleClick += delegate { Dispatcher.BeginInvoke(new Action(Restore)); };

@@ -272,17 +272,28 @@ internal static class IdleExpressionsTests
             }
 
             Grid root = (Grid)Field(window, "root");
-            MenuItem actionsMenu = null;
+            MenuItem interactMenu = null;
             for (int i = 0; i < root.ContextMenu.Items.Count; i++)
             {
                 MenuItem item = root.ContextMenu.Items[i] as MenuItem;
+                if (item != null && (item.Header as string) == "和云宝互动")
+                {
+                    interactMenu = item;
+                    break;
+                }
+            }
+            Check(interactMenu != null, "Context menu exposes 和云宝互动 submenu.");
+            MenuItem actionsMenu = null;
+            for (int i = 0; i < interactMenu.Items.Count; i++)
+            {
+                MenuItem item = interactMenu.Items[i] as MenuItem;
                 if (item != null && (item.Header as string) == "云宝的小动作")
                 {
                     actionsMenu = item;
                     break;
                 }
             }
-            Check(actionsMenu != null, "Context menu exposes 云宝的小动作 submenu.");
+            Check(actionsMenu != null, "和云宝互动 exposes 云宝的小动作 submenu.");
             HashSet<string> headers = new HashSet<string>();
             for (int i = 0; i < actionsMenu.Items.Count; i++)
             {
@@ -292,11 +303,13 @@ internal static class IdleExpressionsTests
             string[] requiredHeaders = new string[] {
                 "甩一下刘海", "整理羽毛", "抱臂得意",
                 "展翅热身", "不耐烦刨蹄", "低空悬停踢云",
-                "偷看《无畏天马》", "打哈欠强撑", "捧杯喝苹果酒",
-                "闪电飞马敬礼", "耳朵听风摆尾", "云上翻身蹬腿"
+                "偷看《无畏天马》", "打哈欠强撑",
+                "耳朵听风摆尾", "云上翻身蹬腿"
             };
             for (int i = 0; i < requiredHeaders.Length; i++)
                 Check(headers.Contains(requiredHeaders[i]), "云宝的小动作 menu includes " + requiredHeaders[i]);
+            Check(!headers.Contains("捧杯喝苹果酒") && !headers.Contains("闪电飞马敬礼"),
+                "云宝的小动作 omits cider and salute duplicates already offered in 和云宝互动.");
 
             Stopwatch clock = (Stopwatch)Field(window, "interactionClock");
             EnhancedAction action = (EnhancedAction)Field(window, "enhancedAction");

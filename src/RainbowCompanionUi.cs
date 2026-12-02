@@ -807,10 +807,8 @@ namespace RainbowDashDesktop
             return item;
         }
 
-        private MenuItem BuildCompanionCareMenu()
+        private void AddCompanionCareMenuItems(MenuItem parent)
         {
-            MenuItem submenu = new MenuItem { Header = "陪伴与提醒" };
-
             MenuItem breakMenu = new MenuItem { Header = "久坐与休息提醒" };
             int[] intervals = new int[] { 45, 60, 90, 0 };
             for (int i = 0; i < intervals.Length; i++)
@@ -868,7 +866,7 @@ namespace RainbowDashDesktop
                 soundPlayer.Play(CompanionSoundCue.Brohoof, true, muted);
             };
 
-            submenu.SubmenuOpened += delegate
+            parent.SubmenuOpened += delegate
             {
                 foreach (object obj in breakMenu.Items)
                 {
@@ -879,11 +877,10 @@ namespace RainbowDashDesktop
                 soundItem.IsChecked = settings.SoundEffectsEnabled;
             };
 
-            submenu.Items.Add(breakMenu);
-            submenu.Items.Add(greetingItem);
-            submenu.Items.Add(soundItem);
-            submenu.Items.Add(testSound);
-            return submenu;
+            parent.Items.Add(breakMenu);
+            parent.Items.Add(greetingItem);
+            parent.Items.Add(soundItem);
+            parent.Items.Add(testSound);
         }
 
         private void OpenCompanionSummary()

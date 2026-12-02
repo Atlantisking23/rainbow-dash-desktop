@@ -188,11 +188,13 @@ internal static class RestUiTests
                     Call(window, "ExpandDock", false);
                 }
                 ContextMenu menu = ((FrameworkElement)Field(window, "root")).ContextMenu;
-                MenuItem delayMenu = menu.Items.OfType<MenuItem>().First(m => (string)m.Header == "多久后睡觉");
+                MenuItem restMenu = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "休息与睡眠");
+                MenuItem delayMenu = restMenu.Items.OfType<MenuItem>().First(m => (string)m.Header == "多久后睡觉");
                 Check(delayMenu.Items.OfType<MenuItem>().Select(m => (int)m.Tag).SequenceEqual(new int[] { 3, 5, 10, 0 }), "The sleep setting offers three, five, ten minutes and never.");
 
                 Check(!menu.Items.OfType<MenuItem>().Any(m => (string)m.Header == "预览休息状态"), "The separate rest preview menu has been removed.");
-                MenuItem animationMenu = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "预览专属动画");
+                MenuItem interactMenu = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "和云宝互动");
+                MenuItem animationMenu = interactMenu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "预览专属动画");
                 string[] previewTags = animationMenu.Items.OfType<MenuItem>().Where(m => m.Tag is string).Select(m => (string)m.Tag).ToArray();
                 Check(previewTags.SequenceEqual(new string[] { "received", "working", "interrupted", "completed", "waiting", "error", "awake", "sleeping", "fall", "wake" }),
                     "One preview menu contains six task reactions followed by four distinct rest previews.");
@@ -206,7 +208,7 @@ internal static class RestUiTests
                 int oldSleepDelay = uiSettings.SleepDelayMinutes; uiSettings.SleepDelayMinutes = 0;
                 long now = ((System.Diagnostics.Stopwatch)Field(window, "interactionClock")).ElapsedMilliseconds;
                 rest.Configure(0, now); Task(window, "working", 1, now);
-                MenuItem sleepCommand = menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "让云宝休息睡觉");
+                MenuItem sleepCommand = restMenu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "让云宝休息睡觉");
                 Check(sleepCommand.ToolTip != null && sleepCommand.ToolTip.ToString().Contains("任务和额度继续同步"), "The true sleep command explains that live work and quotas continue.");
                 menu.IsOpen = true;
                 Set(window, "manualState", "completed"); Set(window, "manualRestPreview", "wake"); Set(window, "pendingAwakeAction", "hair");

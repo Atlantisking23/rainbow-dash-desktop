@@ -476,9 +476,8 @@ namespace RainbowDashDesktop
             return group;
         }
 
-        private MenuItem BuildRainbowPersonaMenu()
+        private void AddRainbowPersonaBehaviorItems(MenuItem parent)
         {
-            MenuItem submenu = new MenuItem { Header = "云宝的个性表现" };
             MenuItem lines = new MenuItem
             {
                 Header = "云宝台词气泡",
@@ -510,6 +509,17 @@ namespace RainbowDashDesktop
                 UpdateRenderCadence();
             };
 
+            parent.SubmenuOpened += delegate
+            {
+                lines.IsChecked = settings.CharacterLines;
+                speed.IsChecked = settings.SpeedEffects;
+            };
+            parent.Items.Add(lines);
+            parent.Items.Add(speed);
+        }
+
+        private MenuItem BuildTestRainboomMenuItem()
+        {
             MenuItem testRainboom = new MenuItem { Header = "测试彩虹音爆特效" };
             testRainboom.Click += delegate
             {
@@ -517,7 +527,11 @@ namespace RainbowDashDesktop
                 if (IsDocked) ExpandDock(false);
                 TriggerManualRainboomPreview();
             };
+            return testRainboom;
+        }
 
+        private MenuItem BuildPreviewTankMenuItem()
+        {
             MenuItem previewTankItem = new MenuItem { Header = "看看睡觉彩蛋（坦克）" };
             previewTankItem.Click += delegate(object sender, RoutedEventArgs e)
             {
@@ -536,18 +550,7 @@ namespace RainbowDashDesktop
                 AdvanceRainbowEffects(now);
                 UpdateRenderCadence();
             };
-
-            submenu.SubmenuOpened += delegate
-            {
-                lines.IsChecked = settings.CharacterLines;
-                speed.IsChecked = settings.SpeedEffects;
-            };
-            submenu.Items.Add(lines);
-            submenu.Items.Add(speed);
-            submenu.Items.Add(new Separator());
-            submenu.Items.Add(testRainboom);
-            submenu.Items.Add(previewTankItem);
-            return submenu;
+            return previewTankItem;
         }
 
         private void TriggerManualRainboomPreview()
