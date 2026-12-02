@@ -265,6 +265,14 @@
       "offsetX": 0,
       "offsetY": 0,
       "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:brohoof": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Dedicated 24-frame forward brohoof punch rigged from canon completed frames."
     }
   }
 }

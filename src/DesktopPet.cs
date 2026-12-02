@@ -1590,6 +1590,7 @@ namespace RainbowDashDesktop
             if (name == "yawn") return 1950;
             if (name == "cider") return 1850;
             if (name == "salute") return 1600;
+            if (name == "brohoof") return 1550;
             if (name == "ear-tail") return 1150;
             if (name == "sleep-roll") return 2200;
             return 1200;

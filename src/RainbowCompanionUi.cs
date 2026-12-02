@@ -315,9 +315,10 @@ namespace RainbowDashDesktop
                 TriggerExplicitCompanionCue(RainbowCue.Brohoof, now);
             }
 
-            string brohoofAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
+            string brohoofAction = enhancedArt.Has("brohoof") ? "brohoof"
+                : (enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null));
             if (brohoofAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
-                !enhancedAction.Active && !IsDocked && !focus.IsActive)
+                !IsDocked && !focus.IsActive)
             {
                 StartEnhancedAction(brohoofAction, false);
                 PostponeIdleBehavior(now);
@@ -638,6 +639,19 @@ namespace RainbowDashDesktop
                     spinDeg = (companionParticleRng.NextDouble() - 0.5) * 20.0;
                     baseScale = 0.85 + companionParticleRng.NextDouble() * 0.55;
                 }
+                else if (kind == CompanionParticleKind.BrohoofSparkles)
+                {
+                    shape = StarParticleGeometry;
+                    double angle = -Math.PI * 0.92 + companionParticleRng.NextDouble() * Math.PI * 1.45;
+                    double speed = 26.0 + companionParticleRng.NextDouble() * 34.0;
+                    originX = 48.0 + companionParticleRng.NextDouble() * 28.0;
+                    originY = 104.0 + companionParticleRng.NextDouble() * 30.0;
+                    driftX = Math.Cos(angle) * speed - 8.0;
+                    driftY = Math.Sin(angle) * speed - 12.0;
+                    swayAmp = 2.0 + companionParticleRng.NextDouble() * 3.0;
+                    spinDeg = (companionParticleRng.NextDouble() - 0.5) * 140.0;
+                    baseScale = 0.85 + companionParticleRng.NextDouble() * 0.50;
+                }
                 else
                 {
                     shape = StarParticleGeometry;
@@ -654,7 +668,8 @@ namespace RainbowDashDesktop
                 p.Visual.Fill = palette[i % palette.Length];
                 p.Visual.Stroke = stroke;
                 p.Active = true;
-                p.StartedAtMs = now + i * 24L;
+                long baseDelay = kind == CompanionParticleKind.BrohoofSparkles ? 360L : 0L;
+                p.StartedAtMs = now + baseDelay + i * 24L;
                 p.DurationMs = 750L + (long)companionParticleRng.Next(0, 351);
                 p.OriginX = originX;
                 p.OriginY = originY;

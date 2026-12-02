@@ -82,11 +82,11 @@ internal static class IdleExpressionsTests
 
         string[] expectedNames = new string[] {
             "wing-stretch", "impatient", "hover-kick", "sneak-read",
-            "yawn", "cider", "salute", "ear-tail", "sleep-roll"
+            "yawn", "cider", "salute", "ear-tail", "sleep-roll", "brohoof"
         };
         for (int i = 0; i < expectedNames.Length; i++)
             Check(Array.IndexOf(EnhancedArt.Names, expectedNames[i]) >= 0, "EnhancedArt.Names registers " + expectedNames[i]);
-        Check(EnhancedArt.Names.Length == 19, "EnhancedArt.Names holds all 19 enhanced action clips.");
+        Check(EnhancedArt.Names.Length == 20, "EnhancedArt.Names holds all 20 enhanced action clips.");
 
         EnhancedAction action = new EnhancedAction();
         action.Start("sneak-read", 1000, 2500, null, false, 24);
@@ -263,7 +263,7 @@ internal static class IdleExpressionsTests
                 Check(art.Has(EnhancedArt.Names[i]), "EnhancedArt loaded all frames for " + EnhancedArt.Names[i]);
             string[] smoothClips = new string[] {
                 "wing-stretch", "impatient", "hover-kick", "sneak-read",
-                "yawn", "cider", "salute", "ear-tail", "sleep-roll"
+                "yawn", "cider", "salute", "ear-tail", "sleep-roll", "brohoof"
             };
             for (int i = 0; i < smoothClips.Length; i++)
             {
@@ -342,7 +342,8 @@ internal static class IdleExpressionsTests
 
             Call(window, "CancelEnhancedAction", false);
             Call(window, "PerformBrohoof", now + 8000);
-            Check(action.Active && action.Name == "salute", "PerformBrohoof plays the dedicated salute animation.");
+            Check(action.Active && action.Name == "brohoof" && action.FrameCount == 24,
+                "PerformBrohoof plays the dedicated 24-frame brohoof animation distinct from salute.");
 
             RestController rest = (RestController)Field(window, "rest");
             SpritePresenter presenter = (SpritePresenter)Field(window, "spritePresenter");

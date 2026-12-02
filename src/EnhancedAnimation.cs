@@ -13,7 +13,7 @@ namespace RainbowDashDesktop
             "dock-side", "dock-top", "dock-bottom", "close-book", "interrupt-book",
             "hair", "preen", "proud", "gaze-idle", "gaze-working",
             "wing-stretch", "impatient", "hover-kick", "sneak-read", "yawn",
-            "cider", "salute", "ear-tail", "sleep-roll"
+            "cider", "salute", "ear-tail", "sleep-roll", "brohoof"
         };
         private readonly Dictionary<string, BitmapSource[]> clips = new Dictionary<string, BitmapSource[]>();
         private readonly Dictionary<string, Rect> endpoints = new Dictionary<string, Rect>();
@@ -98,6 +98,7 @@ namespace RainbowDashDesktop
                 else if (name == "cider") { result[7] = 130; result[11] = 160; result[16] = 130; }
                 else if (name == "sneak-read") { result[6] = 130; result[12] = 150; result[16] = 120; result[17] = 150; }
                 else if (name == "hover-kick") { result[11] = 125; result[12] = 145; }
+                else if (name == "brohoof") { result[6] = 120; result[7] = 75; result[8] = 145; result[9] = 155; result[11] = 135; }
             }
             return result;
         }
