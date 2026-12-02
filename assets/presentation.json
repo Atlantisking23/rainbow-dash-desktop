@@ -115,7 +115,7 @@
       "note": "Keep the state baseline; color calibration is separate from geometry."
     },
     "state:dragging": {
-      "scale": 1.20,
+      "scale": 1.2,
       "anchorX": 256,
       "anchorY": 400,
       "offsetX": 0,
@@ -193,6 +193,78 @@
       "offsetX": 0,
       "offsetY": 0,
       "note": "Keep scale 1 for all bridge frames; exact awake/sleep seam images stay identical."
+    },
+    "enhanced:wing-stretch": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:impatient": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:hover-kick": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:sneak-read": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:yawn": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:cider": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:salute": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:ear-tail": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
+    },
+    "enhanced:sleep-roll": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Calibrated at assembly to shared 512px standing/sleeping anchor."
     }
   }
 }

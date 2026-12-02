@@ -222,7 +222,7 @@ internal static class SpriteAppearanceTests
             string[] runtime = Directory.GetFiles(assets, "*.png", SearchOption.AllDirectories)
                 .Where(delegate(string file) { string stem = Path.GetFileNameWithoutExtension(file); return stem.Length == 3 && stem.All(Char.IsDigit); })
                 .OrderBy(delegate(string file) { return file; }, StringComparer.Ordinal).ToArray();
-            Check(runtime.Length == 169, "The complete installed art inventory contains 169 runtime cels.");
+            Check(runtime.Length == 223, "The complete installed art inventory contains 223 runtime cels.");
             SpriteAppearance actual = new SpriteAppearance(assets);
             string[] guarded = { "frames/received/000.png", "frames/working/005.png", "frames/idle/000.png",
                 "rest/awake-idle/000.png", "enhanced/hair/000.png", "edge/top/000.png" };
@@ -245,8 +245,8 @@ internal static class SpriteAppearanceTests
                 protectedPixels += protectedCount;
                 Check(before.SequenceEqual(Pixels(source)), "Display calibration leaves the decoded source untouched: " + relative);
             }
-            Check(groups == 24 && protectedPixels > 100000,
-                "Real-art verification covers all 24 pose groups and a substantial protected-color population.");
+            Check(groups == 33 && protectedPixels > 100000,
+                "Real-art verification covers all 33 pose groups and a substantial protected-color population.");
             // These cyan cloud-outline samples sit inside the general coat
             // color range. White-only protection would miss them and recolor
             // the cloud while correcting the pony's actual skin fill.
@@ -266,7 +266,7 @@ internal static class SpriteAppearanceTests
             }
             foreach (KeyValuePair<string, string> originalHash in fileHashes)
                 Check(Hash(Path.Combine(assets, originalHash.Key)) == originalHash.Value, "Display calibration does not rewrite the original PNG: " + originalHash.Key);
-            Console.WriteLine("PASS " + checks + " sprite appearance checks; 169 cels, 24 groups, " + protectedPixels + " protected-color pixels");
+            Console.WriteLine("PASS " + checks + " sprite appearance checks; 223 cels, 33 groups, " + protectedPixels + " protected-color pixels");
             return 0;
         }
         catch (Exception error) { Console.WriteLine("FAIL " + error); return 1; }
