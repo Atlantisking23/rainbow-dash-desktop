@@ -32,7 +32,8 @@ namespace RainbowDashDesktop
         PettingHearts,
         CiderBubbles,
         ComplimentStars,
-        MilestoneRainbow
+        MilestoneRainbow,
+        CloudPuffs
     }
 
     internal enum CompanionSoundCue

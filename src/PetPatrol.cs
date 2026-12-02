@@ -230,8 +230,7 @@ namespace RainbowDashDesktop
             }
             SchedulePatrol(now);
             restIdle.Reset(now);
-            personality.Postpone(now);
-            restlessPegasus.Postpone(now);
+            PostponeIdleBehavior(now);
             if (save) SaveSettings();
         }
 

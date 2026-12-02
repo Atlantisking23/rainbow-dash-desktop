@@ -9,7 +9,12 @@ namespace RainbowDashDesktop
 {
     internal sealed class EnhancedArt
     {
-        internal static readonly string[] Names = { "dock-side", "dock-top", "dock-bottom", "close-book", "interrupt-book", "hair", "preen", "proud", "gaze-idle", "gaze-working" };
+        internal static readonly string[] Names = {
+            "dock-side", "dock-top", "dock-bottom", "close-book", "interrupt-book",
+            "hair", "preen", "proud", "gaze-idle", "gaze-working",
+            "wing-stretch", "impatient", "hover-kick", "sneak-read", "yawn",
+            "cider", "salute", "ear-tail", "sleep-roll"
+        };
         private readonly Dictionary<string, BitmapSource[]> clips = new Dictionary<string, BitmapSource[]>();
         private readonly Dictionary<string, Rect> endpoints = new Dictionary<string, Rect>();
         public bool Complete { get; private set; }
@@ -76,7 +81,31 @@ namespace RainbowDashDesktop
             if (name == "preen") return new int[] { 180, 230, 300, 300, 260, 230 };
             if (name == "close-book") return new int[] { 80, 110, 180, 180, 150, 140 };
             if (name == "interrupt-book") return new int[] { 45, 55, 80, 110, 85, 45 };
+            if (name == "wing-stretch") return new int[] { 140, 180, 260, 220, 140, 100 };
+            if (name == "impatient") return new int[] { 140, 180, 240, 200, 140, 100 };
+            if (name == "hover-kick") return new int[] { 140, 160, 200, 220, 160, 120 };
+            if (name == "sneak-read") return new int[] { 140, 180, 240, 240, 160, 120 };
+            if (name == "yawn") return new int[] { 120, 160, 280, 200, 140, 100 };
+            if (name == "cider") return new int[] { 140, 160, 220, 240, 140, 100 };
+            if (name == "salute") return new int[] { 120, 160, 220, 260, 140, 100 };
+            if (name == "ear-tail") return new int[] { 160, 180, 180, 180, 160, 140 };
+            if (name == "sleep-roll") return new int[] { 160, 180, 240, 180, 140, 100 };
             return new int[] { 100, 90, 100, 110, 110, 90 };
+        }
+        public void JumpToFrame(int frameIndex, long now)
+        {
+            if (!Active) return;
+            int target = Math.Max(0, Math.Min(5, Reverse ? 5 - frameIndex : frameIndex));
+            int[] weights = Weights(Name);
+            int total = 0;
+            int before = 0;
+            for (int i = 0; i < 6; i++)
+            {
+                if (i < target) before += weights[i];
+                total += weights[i];
+            }
+            long offset = total > 0 ? (long)Math.Ceiling((double)before * Duration / total) : 0;
+            StartedAt = now - offset;
         }
         public bool Finished(long now) { return Active && now - StartedAt >= Duration; }
         public void Cancel() { Name = null; PendingState = null; }

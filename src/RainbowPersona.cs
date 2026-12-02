@@ -39,7 +39,11 @@ namespace RainbowDashDesktop
         FocusSprintComplete,
         AppleCider,
         ComplimentCool,
-        MilestoneUnlocked
+        MilestoneUnlocked,
+        WingStretch,
+        ImpatientWait,
+        HoverKick,
+        SleepyYawn
     }
 
     internal sealed class RainbowLineSpec
@@ -173,7 +177,19 @@ namespace RainbowDashDesktop
                 "被你这么一说……嘿嘿，翅膀都轻快啦！") },
             { RainbowCue.MilestoneUnlocked, new RainbowLineSpec(5, 4000, 3500,
                 "新勋章到手！咱俩真是绝佳搭档！",
-                "解锁新成就！闪电飞马队都得佩服！") }
+                "解锁新成就！闪电飞马队都得佩服！") },
+            { RainbowCue.WingStretch, new RainbowLineSpec(1, 2600, 30000,
+                "热个身，随时准备冲刺！",
+                "活动下翅膀，状态拉满！") },
+            { RainbowCue.ImpatientWait, new RainbowLineSpec(2, 3000, 45000,
+                "喂，怎么还没新任务呀……",
+                "干等可不是飞马的风格！") },
+            { RainbowCue.HoverKick, new RainbowLineSpec(1, 2600, 30000,
+                "十秒清云，小菜一碟！",
+                "踢散小云，轻松拿捏！") },
+            { RainbowCue.SleepyYawn, new RainbowLineSpec(2, 3000, 45000,
+                "哈啊……我才没困呢！",
+                "只是眯一秒，才不是打盹！") }
         };
 
         public static RainbowLineSpec Get(RainbowCue cue)
@@ -1131,6 +1147,223 @@ namespace RainbowDashDesktop
                 PropellerAngle = propeller,
                 EmittedCue = cue
             };
+        }
+    }
+
+    internal sealed class IdleExpressionDecision
+    {
+        public string ActionName;
+        public RainbowCue Cue;
+        public bool Silent;
+    }
+
+    internal sealed class IdleExpressionScheduler
+    {
+        public const long MicroMinMs = 15000;
+        public const long MicroMaxMs = 30000;
+        public const long MidMinMs = 45000;
+        public const long MidMaxMs = 85000;
+        public const long ImpatientMinMs = 120000;
+        public const long ImpatientMaxMs = 240000;
+        public const long ImpatientCooldownMs = 300000;
+        public const long PreSleepYawnMinRemainingMs = 30000;
+        public const long PreSleepYawnMaxRemainingMs = 60000;
+        public const long LateNightYawnMinMs = 180000;
+        public const long LateNightYawnMaxMs = 300000;
+        public const long SneakReadMinMs = 480000;
+        public const long SneakReadMaxMs = 720000;
+        public const long AfternoonCiderMinMs = 600000;
+        public const long AfternoonCiderMaxMs = 900000;
+        public const long SleepRollMinMs = 120000;
+        public const long SleepRollMaxMs = 180000;
+        public const long PostWakeStretchMinMs = 2000;
+        public const long PostWakeStretchMaxMs = 4500;
+
+        private static readonly string[] MidPool = { "hair", "preen", "proud", "wing-stretch", "hover-kick", "salute" };
+
+        private readonly Random random;
+        private long quietStartedAt = -1;
+        private long nextMicroAt = -1;
+        private long nextMidAt = -1;
+        private long impatientThresholdMs;
+        private long nextImpatientAt = -1;
+        private bool preSleepYawnFired;
+        private long nextLateNightYawnAt = -1;
+        private long nextSneakReadAt = -1;
+        private long nextAfternoonCiderAt = -1;
+        private long postWakeStretchAt = -1;
+        private long sleepRollStartedAt = -1;
+        private long nextSleepRollAt = -1;
+        private string lastMidAction;
+
+        public IdleExpressionScheduler() : this(new Random()) { }
+        public IdleExpressionScheduler(int seed) : this(new Random(seed)) { }
+        private IdleExpressionScheduler(Random rng)
+        {
+            random = rng ?? new Random();
+            impatientThresholdMs = NextRange(ImpatientMinMs, ImpatientMaxMs);
+        }
+
+        public void OnWokeFromSleep(long nowMs, bool forceStretch = false)
+        {
+            long now = Math.Max(0, nowMs);
+            preSleepYawnFired = false;
+            sleepRollStartedAt = -1;
+            nextSleepRollAt = -1;
+            if (forceStretch || random.Next(100) < 45)
+                postWakeStretchAt = now + NextRange(PostWakeStretchMinMs, PostWakeStretchMaxMs);
+            else
+                postWakeStretchAt = -1;
+            Postpone(now, 12000);
+        }
+
+        public void Postpone(long nowMs, long delayMs = 20000)
+        {
+            long now = Math.Max(0, nowMs);
+            long minDelay = Math.Max(4000, delayMs);
+            nextMicroAt = Math.Max(nextMicroAt, now + Math.Max(MicroMinMs, minDelay));
+            nextMidAt = Math.Max(nextMidAt, now + Math.Max(MidMinMs / 2, minDelay));
+        }
+
+        public void ResetIdleClock(long nowMs)
+        {
+            long now = Math.Max(0, nowMs);
+            quietStartedAt = -1;
+            preSleepYawnFired = false;
+            postWakeStretchAt = -1;
+            impatientThresholdMs = NextRange(ImpatientMinMs, ImpatientMaxMs);
+            nextImpatientAt = -1;
+            nextSneakReadAt = -1;
+            nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+            nextMidAt = now + NextRange(MidMinMs, MidMaxMs);
+        }
+
+        public IdleExpressionDecision SampleAwake(long nowMs, bool quietEligible, int localHour, int activeTaskCount, long msUntilAutoSleep)
+        {
+            long now = Math.Max(0, nowMs);
+            if (!quietEligible)
+            {
+                if (activeTaskCount > 0) ResetIdleClock(now);
+                return null;
+            }
+
+            if (quietStartedAt < 0)
+            {
+                quietStartedAt = now;
+                impatientThresholdMs = NextRange(ImpatientMinMs, ImpatientMaxMs);
+                if (nextMicroAt < 0) nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                if (nextMidAt < 0) nextMidAt = now + NextRange(MidMinMs, MidMaxMs);
+                if (nextSneakReadAt < 0) nextSneakReadAt = now + NextRange(SneakReadMinMs, SneakReadMaxMs);
+                if (nextLateNightYawnAt < 0) nextLateNightYawnAt = now + NextRange(LateNightYawnMinMs, LateNightYawnMaxMs);
+                if (nextAfternoonCiderAt < 0) nextAfternoonCiderAt = now + NextRange(AfternoonCiderMinMs, AfternoonCiderMaxMs);
+            }
+
+            if (postWakeStretchAt >= 0 && now >= postWakeStretchAt)
+            {
+                postWakeStretchAt = -1;
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                nextMidAt = now + NextRange(MidMinMs, MidMaxMs);
+                return new IdleExpressionDecision { ActionName = "wing-stretch", Cue = RainbowCue.WingStretch, Silent = false };
+            }
+
+            if (!preSleepYawnFired && msUntilAutoSleep >= PreSleepYawnMinRemainingMs && msUntilAutoSleep <= PreSleepYawnMaxRemainingMs)
+            {
+                preSleepYawnFired = true;
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                return new IdleExpressionDecision { ActionName = "yawn", Cue = RainbowCue.SleepyYawn, Silent = false };
+            }
+
+            if (nextSneakReadAt >= 0 && now >= nextSneakReadAt)
+            {
+                nextSneakReadAt = now + NextRange(SneakReadMinMs, SneakReadMaxMs);
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                nextMidAt = Math.Max(nextMidAt, now + 35000);
+                return new IdleExpressionDecision { ActionName = "sneak-read", Cue = RainbowCue.None, Silent = true };
+            }
+
+            bool isLateNight = localHour >= 23 || localHour < 5;
+            if (isLateNight && nextLateNightYawnAt >= 0 && now >= nextLateNightYawnAt)
+            {
+                nextLateNightYawnAt = now + NextRange(LateNightYawnMinMs, LateNightYawnMaxMs);
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                return new IdleExpressionDecision { ActionName = "yawn", Cue = RainbowCue.SleepyYawn, Silent = false };
+            }
+
+            bool isAfternoonTea = localHour >= 14 && localHour < 17;
+            if (isAfternoonTea && nextAfternoonCiderAt >= 0 && now >= nextAfternoonCiderAt)
+            {
+                nextAfternoonCiderAt = now + NextRange(AfternoonCiderMinMs, AfternoonCiderMaxMs);
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                return new IdleExpressionDecision { ActionName = "cider", Cue = RainbowCue.AppleCider, Silent = false };
+            }
+
+            if (activeTaskCount == 0 && now - quietStartedAt >= impatientThresholdMs && now >= nextImpatientAt)
+            {
+                nextImpatientAt = now + ImpatientCooldownMs;
+                impatientThresholdMs = NextRange(ImpatientMinMs, ImpatientMaxMs);
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                return new IdleExpressionDecision { ActionName = "impatient", Cue = RainbowCue.ImpatientWait, Silent = false };
+            }
+
+            if (nextMidAt >= 0 && now >= nextMidAt)
+            {
+                string chosen = PickMidAction();
+                nextMidAt = now + NextRange(MidMinMs, MidMaxMs);
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                RainbowCue cue = chosen == "wing-stretch" ? RainbowCue.WingStretch
+                    : chosen == "hover-kick" ? RainbowCue.HoverKick
+                    : RainbowCue.None;
+                return new IdleExpressionDecision { ActionName = chosen, Cue = cue, Silent = cue == RainbowCue.None };
+            }
+
+            if (nextMicroAt >= 0 && now >= nextMicroAt)
+            {
+                nextMicroAt = now + NextRange(MicroMinMs, MicroMaxMs);
+                return new IdleExpressionDecision { ActionName = "ear-tail", Cue = RainbowCue.None, Silent = true };
+            }
+
+            return null;
+        }
+
+        public IdleExpressionDecision SampleSleeping(long nowMs, bool sleepingAllowed)
+        {
+            long now = Math.Max(0, nowMs);
+            if (!sleepingAllowed)
+            {
+                sleepRollStartedAt = -1;
+                nextSleepRollAt = -1;
+                return null;
+            }
+            if (sleepRollStartedAt < 0)
+            {
+                sleepRollStartedAt = now;
+                nextSleepRollAt = now + NextRange(SleepRollMinMs, SleepRollMaxMs);
+                return null;
+            }
+            if (now >= nextSleepRollAt)
+            {
+                nextSleepRollAt = now + NextRange(SleepRollMinMs, SleepRollMaxMs);
+                return new IdleExpressionDecision { ActionName = "sleep-roll", Cue = RainbowCue.None, Silent = true };
+            }
+            return null;
+        }
+
+        private string PickMidAction()
+        {
+            string candidate = MidPool[random.Next(MidPool.Length)];
+            if (candidate == lastMidAction)
+            {
+                int idx = Array.IndexOf(MidPool, candidate);
+                candidate = MidPool[(idx + 1 + random.Next(MidPool.Length - 1)) % MidPool.Length];
+            }
+            lastMidAction = candidate;
+            return candidate;
+        }
+
+        private long NextRange(long minMs, long maxMs)
+        {
+            if (maxMs <= minMs) return minMs;
+            return minMs + random.Next((int)(maxMs - minMs + 1));
         }
     }
 }

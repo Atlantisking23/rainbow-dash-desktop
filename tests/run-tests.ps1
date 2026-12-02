@@ -28,7 +28,8 @@ $taskCases = @(
     @{ Name = 'PetControlsTests'; Main = 'PetControlsTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) },
     @{ Name = 'QuotaAndCadenceTests'; Main = 'QuotaAndCadenceTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) },
     @{ Name = 'RainbowPersonaTests'; Main = 'RainbowPersonaTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) },
-    @{ Name = 'CompanionBondTests'; Main = 'CompanionBondTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) }
+    @{ Name = 'CompanionBondTests'; Main = 'CompanionBondTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) },
+    @{ Name = 'IdleExpressionsTests'; Main = 'IdleExpressionsTests'; Source = @('*'); Args = @((Join-Path $taskCandidate 'assets')) }
 )
 $taskResults = @()
 foreach ($taskCase in $taskCases) {

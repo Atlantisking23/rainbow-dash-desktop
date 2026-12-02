@@ -451,6 +451,12 @@ namespace RainbowDashDesktop
         private readonly FocusController focus = new FocusController();
         private readonly GazeController gaze = new GazeController();
         private readonly QuietPersonalityScheduler personality = new QuietPersonalityScheduler();
+        private readonly IdleExpressionScheduler idleExpressions = new IdleExpressionScheduler();
+        private bool sneakReadCaught;
+        private bool sneakReadHasBaselineCursor;
+        private Point sneakReadBaselineCursor;
+        private bool pressCaughtSneakRead;
+        private bool wokeFromSleeping;
         private readonly DispatcherTimer interactionTimer;
         private FocusReturnPosition focusReturn;
         private bool focusApplied;
@@ -953,11 +959,21 @@ namespace RainbowDashDesktop
             CancelPetTouch();
             string previousState = shownState;
             shownState = state;
-            if (state == "idle" && previousState != "idle") restIdle.Reset(interactionClock.ElapsedMilliseconds);
-            gaze.Reset(interactionClock.ElapsedMilliseconds); gazeFrame = -1;
-            enhancedAction.Cancel();
-            statusText.Text = StateLabel(state);
             long now = interactionClock.ElapsedMilliseconds;
+            if (state == "idle" && previousState != "idle")
+            {
+                restIdle.Reset(now);
+                idleExpressions.ResetIdleClock(now);
+            }
+            else if (state != "idle")
+            {
+                idleExpressions.ResetIdleClock(now);
+            }
+            gaze.Reset(now); gazeFrame = -1;
+            enhancedAction.Cancel();
+            sneakReadCaught = false;
+            sneakReadHasBaselineCursor = false;
+            statusText.Text = StateLabel(state);
             OnRainbowStateTransition(previousState, state, restart, now);
             // Task metadata updates immediately. Only its presentation waits for
             // waking; a newer poll replaces the pending target, never the wake clock.
@@ -1083,16 +1099,35 @@ namespace RainbowDashDesktop
             rest.Advance(now);
             if (rest.Stage != lastRestStage)
             {
-                if (lastRestStage == RestStage.Sleeping && rest.Stage == RestStage.Waking && EffectiveRestPreview == null)
-                    TriggerRainbowCue(RainbowCue.WakeDefensive, now);
+                if (lastRestStage == RestStage.Sleeping && rest.Stage == RestStage.Waking)
+                {
+                    wokeFromSleeping = true;
+                    if (EffectiveRestPreview == null)
+                        TriggerRainbowCue(RainbowCue.WakeDefensive, now);
+                }
                 if (rest.Stage != RestStage.Awake)
                 {
                     CancelEnhancedAction(false); gaze.Reset(now); gazeFrame = -1;
                     pendingAwakeAction = null;
                 }
-                if (rest.Stage == RestStage.Sleeping) sleepingStartedAt = now;
+                if (rest.Stage == RestStage.Sleeping)
+                {
+                    sleepingStartedAt = now;
+                    wokeFromSleeping = false;
+                }
                 if (rest.Stage == RestStage.Awake)
-                { dragWakeVisualSuppressed = false; restIdle.Reset(now); personality.Postpone(now); gaze.Reset(now); gazeFrame = -1; }
+                {
+                    dragWakeVisualSuppressed = false;
+                    restIdle.Reset(now);
+                    PostponeIdleBehavior(now);
+                    if (wokeFromSleeping || lastRestStage == RestStage.Sleeping)
+                    {
+                        wokeFromSleeping = false;
+                        idleExpressions.OnWokeFromSleep(now);
+                    }
+                    gaze.Reset(now);
+                    gazeFrame = -1;
+                }
                 lastRestStage = rest.Stage;
             }
             if (rest.WakeCompletedVersion != handledWakeVersion)
@@ -1218,7 +1253,9 @@ namespace RainbowDashDesktop
             string enhancedName = enhancedAction.Active ? enhancedAction.Name : gazeFrame >= 0 ? shownState == "working" ? "gaze-working" : "gaze-idle" : null;
             int enhancedFrame = enhancedAction.Active ? enhancedAction.Frame(now) : gazeFrame;
             if (previewAction != null) { enhancedName = previewAction; enhancedFrame = previewActionFrame >= 0 ? previewActionFrame : enhancedFrame; }
-            bool overlay = !ReducedMotionActive && !drag.IsDragging && rest.Stage == RestStage.Awake && EffectiveRestPreview == null && enhancedName != null && enhancedArt.Has(enhancedName);
+            bool isSleepRoll = !ReducedMotionActive && !drag.IsDragging && EffectiveRestPreview == null &&
+                rest.Stage == RestStage.Sleeping && enhancedName == "sleep-roll" && enhancedArt.Has("sleep-roll");
+            bool overlay = isSleepRoll || (!ReducedMotionActive && !drag.IsDragging && rest.Stage == RestStage.Awake && EffectiveRestPreview == null && enhancedName != null && enhancedArt.Has(enhancedName));
             BitmapSource touchFrame;
             string touchFamily;
             bool touchMirror;
@@ -1238,6 +1275,12 @@ namespace RainbowDashDesktop
             }
             else if (TryGetPatrolSprite(now, out source, out family, out mirror)) { }
             else if (touching) { source = touchFrame; family = touchFamily; mirror = touchMirror; }
+            else if (isSleepRoll)
+            {
+                source = enhancedArt.Get("sleep-roll", Math.Max(0, enhancedFrame));
+                family = "enhanced:sleep-roll";
+                mirror = true;
+            }
             else if (EffectiveRestPreview != null || rest.Stage != RestStage.Awake || playback.VisualState == "idle" && !overlay)
             {
                 string name = paintedRestName;
@@ -1252,6 +1295,7 @@ namespace RainbowDashDesktop
             {
                 source = enhancedArt.Get(enhancedName, Math.Max(0, enhancedFrame));
                 family = "enhanced:" + enhancedName;
+                mirror = enhancedName == "sleep-roll";
             }
             else if (clips.TryGetValue(playback.VisualState ?? "", out clip) && index >= 0 && index < clip.Frames.Count)
             { source = clip.Frames[index]; family = "state:" + playback.VisualState; mirror = clip.MirrorHorizontal; }
@@ -1450,6 +1494,8 @@ namespace RainbowDashDesktop
             bool clicked = FinishPointerGesture(true);
             if (hadPress) e.Handled = true;
             if (!clicked) return;
+            if (pressCaughtSneakRead)
+            { pressCaughtSneakRead = false; e.Handled = true; return; }
             if (pressWokePet || rest.Stage != RestStage.Awake)
             { pressWokePet = false; NotifyRestInteraction(RestAttentionKind.Click); e.Handled = true; return; }
             if (TryHandleBrohoofClick(interactionClock.ElapsedMilliseconds)) { e.Handled = true; return; }
@@ -1479,12 +1525,15 @@ namespace RainbowDashDesktop
 
         private void BeginPointerGesture(MouseButtonEventArgs e, bool allowClick)
         {
-            CancelPatrol(interactionClock.ElapsedMilliseconds);
+            long now = interactionClock.ElapsedMilliseconds;
+            CancelPatrol(now);
             CancelPetTouch();
             pressWokePet = rest.Stage != RestStage.Awake;
             NotifyRestInteraction(RestAttentionKind.Click);
             UserIntervened();
-            CancelEnhancedAction(true); gazeFrame = -1;
+            pressCaughtSneakRead = allowClick && TryTriggerSneakReadCaught(now, true);
+            if (!pressCaughtSneakRead) CancelEnhancedAction(true);
+            gazeFrame = -1;
             if (drag.IsPressed) FinishPointerGesture(false);
             drag.Begin(PointerScreenPosition(e), new Point(Left, Top), allowClick);
             if (!petStage.CaptureMouse()) drag.End(false);
@@ -1523,22 +1572,71 @@ namespace RainbowDashDesktop
         private static string DockActionName(DockEdge edge)
         { return edge == DockEdge.Top ? "dock-top" : edge == DockEdge.Bottom ? "dock-bottom" : "dock-side"; }
 
+        private void PostponeIdleBehavior(long now)
+        {
+            personality.Postpone(now);
+            idleExpressions.Postpone(now);
+            restlessPegasus.Postpone(now);
+        }
+
+        private static long EnhancedActionDuration(string name)
+        {
+            if (name != null && name.StartsWith("dock-", StringComparison.Ordinal)) return 600;
+            if (name == "preen") return 1500;
+            if (name == "wing-stretch") return 1500;
+            if (name == "impatient") return 1600;
+            if (name == "hover-kick") return 1500;
+            if (name == "sneak-read") return 2600;
+            if (name == "yawn") return 1850;
+            if (name == "cider") return 1800;
+            if (name == "salute") return 1500;
+            if (name == "ear-tail") return 900;
+            if (name == "sleep-roll") return 2000;
+            return 1200;
+        }
+
+        internal bool TryTriggerSneakReadCaught(long now, bool allowFrameZero = false)
+        {
+            if (sneakReadCaught || !enhancedAction.Active || enhancedAction.Name != "sneak-read") return false;
+            int frame = enhancedAction.Frame(now);
+            int minFrame = allowFrameZero ? 0 : 1;
+            if (frame < minFrame || frame > 3) return false;
+            sneakReadCaught = true;
+            enhancedAction.JumpToFrame(4, now);
+            TriggerCustomRainbowCue(RainbowCue.EggheadCaught, "我才不是书呆子，我是在查资料！", now);
+            AdvanceEnhanced();
+            UpdateRenderCadence();
+            return true;
+        }
+
         private void StartEnhancedAction(string name, bool reverse)
         {
             if (!enhancedArt.Has(name)) return;
-            if (rest.Stage != RestStage.Awake)
+            bool allowDuringSleep = name == "sleep-roll" && rest.Stage == RestStage.Sleeping;
+            if (rest.Stage != RestStage.Awake && !allowDuringSleep)
             { pendingAwakeAction = name; return; }
+            long now = interactionClock.ElapsedMilliseconds;
             CancelEnhancedAction(true);
-            gaze.Reset(interactionClock.ElapsedMilliseconds); gazeFrame = -1;
-            long duration = name.StartsWith("dock-", StringComparison.Ordinal) ? 600 : name == "preen" ? 1500 : 1200;
-            enhancedAction.Start(name, interactionClock.ElapsedMilliseconds, duration, null, reverse);
+            sneakReadCaught = false;
+            sneakReadHasBaselineCursor = false;
+            gaze.Reset(now); gazeFrame = -1;
+            long duration = EnhancedActionDuration(name);
+            enhancedAction.Start(name, now, duration, null, reverse);
+            if (name == "hover-kick")
+            {
+                EmitCompanionParticles(CompanionParticleKind.CloudPuffs, now);
+                AdvanceRainbowEffects(now);
+            }
             AdvanceEnhanced();
+            UpdateRenderCadence();
         }
 
         private void CancelEnhancedAction(bool commitPending)
         {
             string pending = enhancedAction.PendingState;
             enhancedAction.Cancel();
+            sneakReadCaught = false;
+            sneakReadHasBaselineCursor = false;
             if (commitPending && pending != null && pending == shownState)
                 playback.Request(pending, interactionClock.ElapsedMilliseconds, false);
         }
@@ -1548,7 +1646,9 @@ namespace RainbowDashDesktop
             long now = interactionClock.ElapsedMilliseconds;
             try
             {
-            if (rest.Stage != RestStage.Awake || EffectiveRestPreview != null)
+            bool allowSleepRoll = rest.Stage == RestStage.Sleeping && EffectiveRestPreview == null &&
+                enhancedAction.Active && enhancedAction.Name == "sleep-roll";
+            if ((rest.Stage != RestStage.Awake && !allowSleepRoll) || EffectiveRestPreview != null)
             { enhancedPony.Visibility = Visibility.Collapsed; return; }
             if (IsDocked)
             {
@@ -1749,6 +1849,19 @@ namespace RainbowDashDesktop
                 double dy = Math.Max(area.Top - global.Y, Math.Max(0, global.Y - area.Bottom));
                 double distance = Math.Sqrt(dx * dx + dy * dy);
                 ObserveRestPointer(screenPoint, distance <= 140, now);
+                if (!demo && !smokeTest && !drag.IsPressed && !IsDocked && !focus.IsActive &&
+                    enhancedAction.Active && enhancedAction.Name == "sneak-read" && !sneakReadCaught)
+                {
+                    if (!sneakReadHasBaselineCursor)
+                    {
+                        sneakReadBaselineCursor = screenPoint;
+                        sneakReadHasBaselineCursor = true;
+                    }
+                    else if (distance <= 140 && (screenPoint - sneakReadBaselineCursor).Length >= 12.0)
+                    {
+                        TryTriggerSneakReadCaught(now);
+                    }
+                }
                 bool eligible = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && rest.Stage == RestStage.Awake && wakeVisualHoldState == null && playback.VisualState == shownState && EffectiveRestPreview == null && settings.NearbyGaze && !IsDocked && !focus.IsActive && !drag.IsPressed && !enhancedAction.Active &&
                     manualState == null && (shownState == "idle" || shownState == "working");
                 if (eligible && shownState == "working" && gazeFrame < 0) eligible = playback.CanStartQuietOverlay(now);
@@ -1759,8 +1872,32 @@ namespace RainbowDashDesktop
             ObservePetReturn(now);
             if (!demo && !smokeTest) AdvanceFocusSprint(now);
             bool quietIdle = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" && EffectiveRestPreview == null && settings.PersonalityActions && !IsDocked && !focus.IsActive && !drag.IsPressed && manualState == null && shownState == "idle";
-            string action = personality.Sample(quietIdle, now);
-            if (action != null && !enhancedAction.Active && gazeFrame < 0) StartEnhancedAction(action, false);
+            if (!demo && !smokeTest)
+            {
+                int activeTasks = lastSnapshot != null ? lastSnapshot.ActiveTasks : 0;
+                long msUntilAutoSleep = rest.Stage == RestStage.Awake && rest.SleepDelayMs > 0 && rest.IsQuiet
+                    ? Math.Max(0, rest.SleepDelayMs - (now - rest.QuietSince))
+                    : -1;
+                IdleExpressionDecision decision = idleExpressions.SampleAwake(now, quietIdle && !enhancedAction.Active && gazeFrame < 0, DateTime.Now.Hour, activeTasks, msUntilAutoSleep);
+                if (decision != null && !enhancedAction.Active && gazeFrame < 0 && enhancedArt.Has(decision.ActionName))
+                {
+                    StartEnhancedAction(decision.ActionName, false);
+                    personality.Postpone(now);
+                    if (!decision.Silent && decision.Cue != RainbowCue.None)
+                        TriggerRainbowCue(decision.Cue, now);
+                }
+
+                bool sleepRollAllowed = !ReducedMotionActive && settings.PersonalityActions && EffectiveRestPreview == null &&
+                    !IsDocked && !focus.IsActive && !drag.IsPressed && rest.Stage == RestStage.Sleeping && !enhancedAction.Active;
+                IdleExpressionDecision sleepDecision = idleExpressions.SampleSleeping(now, sleepRollAllowed);
+                if (sleepDecision != null && enhancedArt.Has(sleepDecision.ActionName))
+                    StartEnhancedAction(sleepDecision.ActionName, false);
+            }
+            else
+            {
+                string action = personality.Sample(quietIdle, now);
+                if (action != null && !enhancedAction.Active && gazeFrame < 0) StartEnhancedAction(action, false);
+            }
             AdvanceEnhanced();
             UpdateRenderCadence();
         }
@@ -1946,11 +2083,42 @@ namespace RainbowDashDesktop
             MenuItem nearby = new MenuItem { Header = "靠近时看向鼠标", IsCheckable = true, IsChecked = settings.NearbyGaze };
             nearby.Click += delegate { settings.NearbyGaze = nearby.IsChecked; gaze.Reset(interactionClock.ElapsedMilliseconds); SaveSettings(); }; menu.Items.Add(nearby);
             MenuItem personalityMenu = new MenuItem { Header = "云宝的小动作" };
-            foreach (string item in new string[] { "hair", "preen", "proud" })
+            string[][] primaryActions = new string[][] {
+                new string[] { "hair", "甩一下刘海" },
+                new string[] { "preen", "整理羽毛" },
+                new string[] { "proud", "抱臂得意" }
+            };
+            for (int i = 0; i < primaryActions.Length; i++)
             {
-                string name = item;
-                MenuItem entry = new MenuItem { Header = name == "hair" ? "甩一下刘海" : name == "preen" ? "整理羽毛" : "抱臂得意" };
-                entry.Click += delegate { UserIntervened(); if (IsDocked) ExpandDock(false); StartEnhancedAction(name, false); personality.Postpone(interactionClock.ElapsedMilliseconds); };
+                string name = primaryActions[i][0];
+                MenuItem entry = new MenuItem { Header = primaryActions[i][1] };
+                entry.Click += delegate { UserIntervened(); if (IsDocked) ExpandDock(false); StartEnhancedAction(name, false); PostponeIdleBehavior(interactionClock.ElapsedMilliseconds); };
+                personalityMenu.Items.Add(entry);
+            }
+            personalityMenu.Items.Add(new Separator());
+            string[][] extraActions = new string[][] {
+                new string[] { "wing-stretch", "展翅热身" },
+                new string[] { "impatient", "不耐烦刨蹄" },
+                new string[] { "hover-kick", "低空悬停踢云" },
+                new string[] { "sneak-read", "偷看《无畏天马》" },
+                new string[] { "yawn", "打哈欠强撑" },
+                new string[] { "cider", "捧杯喝苹果酒" },
+                new string[] { "salute", "闪电飞马敬礼" },
+                new string[] { "ear-tail", "耳朵听风摆尾" },
+                new string[] { "sleep-roll", "云上翻身蹬腿" }
+            };
+            for (int i = 0; i < extraActions.Length; i++)
+            {
+                string name = extraActions[i][0];
+                MenuItem entry = new MenuItem { Header = extraActions[i][1] };
+                entry.Click += delegate
+                {
+                    long now = interactionClock.ElapsedMilliseconds;
+                    UserIntervened();
+                    if (IsDocked) ExpandDock(false);
+                    StartEnhancedAction(name, false);
+                    PostponeIdleBehavior(now);
+                };
                 personalityMenu.Items.Add(entry);
             }
             MenuItem lowFrequency = new MenuItem { Header = "待机时偶尔做小动作", IsCheckable = true, IsChecked = settings.PersonalityActions };

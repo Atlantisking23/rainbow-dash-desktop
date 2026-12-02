@@ -112,7 +112,7 @@ namespace RainbowDashDesktop
             else
             {
                 restIdle.Reset(now);
-                personality.Postpone(now);
+                PostponeIdleBehavior(now);
                 playback.RestartQuietCadence(now);
             }
             AdvanceAnimation();

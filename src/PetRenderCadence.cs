@@ -38,6 +38,11 @@ namespace RainbowDashDesktop
                     restPreview == null && (playback.VisualState != "idle" || enhancedAction.Active ||
                     previewAction != null || gazeFrame >= 0 || PetTouchInProgress || spritePresenter.IsTransitioning);
             }
+            if (!animated && !ReducedMotionActive && !IsDocked && sleeping && restPreview == null &&
+                enhancedAction.Active && enhancedAction.Name == "sleep-roll")
+            {
+                animated = true;
+            }
 
             if (animated)
             {

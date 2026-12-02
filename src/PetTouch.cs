@@ -175,10 +175,9 @@ namespace RainbowDashDesktop
             TouchDecision decision = touchCombo.Register(pressedPetPart, shownState, now);
             if (decision.Cue != RainbowCue.None) TriggerRainbowCue(decision.Cue, now);
             if (ReduceMotionEnabled) return true;
-            restlessPegasus.Postpone(now);
+            PostponeIdleBehavior(now);
             if (decision.EnhancedAction != null && shownState == "idle" && enhancedArt.Has(decision.EnhancedAction))
             {
-                personality.Postpone(now);
                 StartEnhancedAction(decision.EnhancedAction, false);
             }
             else if (decision.UseFeathers && shownState == "idle" && enhancedArt.Has("preen"))
@@ -203,7 +202,7 @@ namespace RainbowDashDesktop
             petTouchReaction = reaction;
             petTouchState = shownState;
             petTouchStarted = now;
-            personality.Postpone(now);
+            PostponeIdleBehavior(now);
             gaze.Reset(now);
             gazeFrame = -1;
             PresentSprite(now);

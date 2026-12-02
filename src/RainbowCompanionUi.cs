@@ -47,6 +47,7 @@ namespace RainbowDashDesktop
         private static readonly Geometry StarParticleGeometry = CreateFrozenGeometry("M 0,-7 L 2,-2 L 7,0 L 2,2 L 0,7 L -2,2 L -7,0 L -2,-2 Z");
         private static readonly Geometry HeartParticleGeometry = CreateFrozenGeometry("M 0,5.2 C -4.6,1.8 -6.6,-1.6 -4.6,-4.2 C -3.0,-6.0 -0.9,-5.2 0,-3.2 C 0.9,-5.2 3.0,-6.0 4.6,-4.2 C 6.6,-1.6 4.6,1.8 0,5.2 Z");
         private static readonly Geometry BubbleParticleGeometry = CreateFrozenBubbleGeometry();
+        private static readonly Geometry CloudPuffParticleGeometry = CreateFrozenGeometry("M -7,3 C -10,3 -11,-1 -8,-3 C -7,-7 -2,-8 1,-5 C 4,-8 9,-6 9,-2 C 12,-1 11,3 8,3 Z");
 
         private static readonly Brush[] BrohoofParticleBrushes = CreateFrozenPalette(new string[] {
             "#FFFFEA61", "#FF4BB8F5", "#FFFFFFFF", "#FFFF9B3D", "#FFF04D5A", "#FF9B6EF3"
@@ -63,6 +64,10 @@ namespace RainbowDashDesktop
         private static readonly Brush[] MilestoneParticleBrushes = CreateFrozenPalette(new string[] {
             "#FFF04D5A", "#FFFF9B3D", "#FFFFEA61", "#FF5CD679", "#FF4BB8F5", "#FF9B6EF3", "#FFFFFFFF"
         });
+        private static readonly Brush[] CloudPuffParticleBrushes = CreateFrozenPalette(new string[] {
+            "#F2FFFFFF", "#E6EEF8FF", "#EEFFFFFF", "#DCE6F4FF"
+        });
+        private static readonly Brush CloudPuffStrokeBrush = Brush("#99C4E4F8");
         private static readonly Brush BubbleStrokeBrush = Brush("#DDFFF8DC");
         private static readonly Brush ParticleSoftStrokeBrush = Brush("#88FFFFFF");
 
@@ -270,6 +275,13 @@ namespace RainbowDashDesktop
             EmitCompanionParticles(CompanionParticleKind.MilestoneRainbow, now);
             if (settings.SpeedEffects && !ReducedMotionActive)
                 sprintDynamics.TriggerRainboom(now);
+            string celebrateAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
+            if (celebrateAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
+                !IsDocked && !focus.IsActive)
+            {
+                StartEnhancedAction(celebrateAction, false);
+                PostponeIdleBehavior(now);
+            }
             PlayCompanionSound(CompanionSoundCue.Rainboom);
             TriggerCustomRainbowCue(RainbowCue.MilestoneUnlocked, line, now);
             AdvanceRainbowEffects(now);
@@ -303,12 +315,12 @@ namespace RainbowDashDesktop
                 TriggerExplicitCompanionCue(RainbowCue.Brohoof, now);
             }
 
-            if (shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
-                !enhancedAction.Active && !IsDocked && !focus.IsActive && enhancedArt.Has("proud"))
+            string brohoofAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
+            if (brohoofAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
+                !enhancedAction.Active && !IsDocked && !focus.IsActive)
             {
-                StartEnhancedAction("proud", false);
-                personality.Postpone(now);
-                restlessPegasus.Postpone(now);
+                StartEnhancedAction(brohoofAction, false);
+                PostponeIdleBehavior(now);
             }
 
             AdvanceRainbowEffects(now);
@@ -325,6 +337,12 @@ namespace RainbowDashDesktop
             }
 
             EmitCompanionParticles(CompanionParticleKind.CiderBubbles, now);
+            if (shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
+                !IsDocked && !focus.IsActive && enhancedArt.Has("cider"))
+            {
+                StartEnhancedAction("cider", false);
+                PostponeIdleBehavior(now);
+            }
             PlayCompanionSound(CompanionSoundCue.Petting);
             TriggerExplicitCompanionCue(RainbowCue.AppleCider, now);
             AdvanceRainbowEffects(now);
@@ -341,12 +359,12 @@ namespace RainbowDashDesktop
             }
 
             EmitCompanionParticles(CompanionParticleKind.ComplimentStars, now);
-            if (shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
-                !enhancedAction.Active && !IsDocked && !focus.IsActive && enhancedArt.Has("proud"))
+            string coolAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
+            if (coolAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
+                !IsDocked && !focus.IsActive)
             {
-                StartEnhancedAction("proud", false);
-                personality.Postpone(now);
-                restlessPegasus.Postpone(now);
+                StartEnhancedAction(coolAction, false);
+                PostponeIdleBehavior(now);
             }
 
             PlayCompanionSound(CompanionSoundCue.TaskCompleted);
@@ -525,7 +543,9 @@ namespace RainbowDashDesktop
                 ReduceMotionEnabled || ReducedMotionActive || IsDocked || dockLeaving || focus.IsActive)
                 return;
 
-            int count = kind == CompanionParticleKind.PettingHearts ? 7 : CompanionParticlePoolSize;
+            int count = kind == CompanionParticleKind.PettingHearts ? 7
+                : kind == CompanionParticleKind.CloudPuffs ? 6
+                : CompanionParticlePoolSize;
             Brush[] palette;
             switch (kind)
             {
@@ -543,6 +563,9 @@ namespace RainbowDashDesktop
                     break;
                 case CompanionParticleKind.MilestoneRainbow:
                     palette = MilestoneParticleBrushes;
+                    break;
+                case CompanionParticleKind.CloudPuffs:
+                    palette = CloudPuffParticleBrushes;
                     break;
                 default:
                     return;
@@ -602,6 +625,18 @@ namespace RainbowDashDesktop
                     swayAmp = 4.0 + companionParticleRng.NextDouble() * 4.5;
                     spinDeg = (companionParticleRng.NextDouble() - 0.5) * 110.0;
                     baseScale = 0.85 + companionParticleRng.NextDouble() * 0.45;
+                }
+                else if (kind == CompanionParticleKind.CloudPuffs)
+                {
+                    shape = CloudPuffParticleGeometry;
+                    stroke = CloudPuffStrokeBrush;
+                    originX = 166.0 + companionParticleRng.NextDouble() * 32.0;
+                    originY = 148.0 + companionParticleRng.NextDouble() * 28.0;
+                    driftX = 32.0 + companionParticleRng.NextDouble() * 34.0;
+                    driftY = -(10.0 + companionParticleRng.NextDouble() * 24.0);
+                    swayAmp = 2.5 + companionParticleRng.NextDouble() * 3.0;
+                    spinDeg = (companionParticleRng.NextDouble() - 0.5) * 20.0;
+                    baseScale = 0.85 + companionParticleRng.NextDouble() * 0.55;
                 }
                 else
                 {
