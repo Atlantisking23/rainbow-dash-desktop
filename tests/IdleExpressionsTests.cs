@@ -345,6 +345,34 @@ internal static class IdleExpressionsTests
             Check(action.Active && action.Name == "brohoof" && action.FrameCount == 24,
                 "PerformBrohoof plays the dedicated 24-frame brohoof animation distinct from salute.");
 
+            Call(window, "ApplyState", "working", true);
+            Call(window, "PerformBrohoof", now + 12000);
+            Check(action.Active && action.Name == "brohoof",
+                "PerformBrohoof still plays its dedicated animation while an AI task is working.");
+            Call(window, "PerformAppleCider", now + 16000);
+            Check(action.Active && action.Name == "cider",
+                "PerformAppleCider still plays its dedicated animation while an AI task is working.");
+            Call(window, "PerformComplimentCool", now + 20000);
+            Check(action.Active && action.Name == "salute",
+                "PerformComplimentCool still plays its dedicated animation while an AI task is working.");
+            Call(window, "ApplyState", "completed", true);
+            Call(window, "PerformBrohoof", now + 24000);
+            Check(action.Active && action.Name == "brohoof",
+                "Post-task completion brohoof plays brohoof animation even during completed state.");
+            Call(window, "ApplyState", "idle", true);
+
+            FocusController focus = (FocusController)Field(window, "focus");
+            UiSettings uiSettings = (UiSettings)Field(window, "settings");
+            Call(window, "SetManualFocus", true);
+            Check(focus.IsActive && uiSettings.ManualFocus, "SetManualFocus activates focus mode.");
+            Call(window, "UserIntervened");
+            if (Field(window, "dockTarget") != null) Call(window, "ExpandDock", false);
+            Check(!focus.IsActive && !uiSettings.ManualFocus,
+                "UserIntervened exits manual focus so expanded pet is never stuck silently muted.");
+            Call(window, "PerformBrohoof", now + 28000);
+            Check(action.Active && action.Name == "brohoof" && bubble.ActiveCue == RainbowCue.Brohoof,
+                "After UserIntervened exits manual focus, brohoof animation and speech bubble work immediately.");
+
             RestController rest = (RestController)Field(window, "rest");
             SpritePresenter presenter = (SpritePresenter)Field(window, "spritePresenter");
             Call(window, "LetPetSleep");

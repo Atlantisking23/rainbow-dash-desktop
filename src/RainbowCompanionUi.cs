@@ -276,7 +276,8 @@ namespace RainbowDashDesktop
             if (settings.SpeedEffects && !ReducedMotionActive)
                 sprintDynamics.TriggerRainboom(now);
             string celebrateAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
-            if (celebrateAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
+            if (celebrateAction != null && (shownState == "idle" || shownState == "completed") &&
+                (rest.Stage == RestStage.Awake || rest.Stage == RestStage.Waking) && !ReduceMotionEnabled &&
                 !IsDocked && !focus.IsActive)
             {
                 StartEnhancedAction(celebrateAction, false);
@@ -317,8 +318,8 @@ namespace RainbowDashDesktop
 
             string brohoofAction = enhancedArt.Has("brohoof") ? "brohoof"
                 : (enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null));
-            if (brohoofAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
-                !IsDocked && !focus.IsActive)
+            if (brohoofAction != null && (rest.Stage == RestStage.Awake || rest.Stage == RestStage.Waking) &&
+                !ReduceMotionEnabled && !IsDocked && !focus.IsActive)
             {
                 StartEnhancedAction(brohoofAction, false);
                 PostponeIdleBehavior(now);
@@ -338,7 +339,7 @@ namespace RainbowDashDesktop
             }
 
             EmitCompanionParticles(CompanionParticleKind.CiderBubbles, now);
-            if (shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
+            if ((rest.Stage == RestStage.Awake || rest.Stage == RestStage.Waking) && !ReduceMotionEnabled &&
                 !IsDocked && !focus.IsActive && enhancedArt.Has("cider"))
             {
                 StartEnhancedAction("cider", false);
@@ -361,8 +362,8 @@ namespace RainbowDashDesktop
 
             EmitCompanionParticles(CompanionParticleKind.ComplimentStars, now);
             string coolAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
-            if (coolAction != null && shownState == "idle" && rest.Stage == RestStage.Awake && !ReduceMotionEnabled &&
-                !IsDocked && !focus.IsActive)
+            if (coolAction != null && (rest.Stage == RestStage.Awake || rest.Stage == RestStage.Waking) &&
+                !ReduceMotionEnabled && !IsDocked && !focus.IsActive)
             {
                 StartEnhancedAction(coolAction, false);
                 PostponeIdleBehavior(now);

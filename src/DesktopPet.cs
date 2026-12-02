@@ -1985,9 +1985,19 @@ namespace RainbowDashDesktop
         {
             // Also cancels an automatic entry still in its one-second debounce;
             // a pending fullscreen transition must never steal an active drag.
+            // Deliberate user interaction also exits manual focus so the pet
+            // cannot stay silently muted after expanding back onto the desktop.
             focusReturn = null;
+            bool clearedManual = settings.ManualFocus || focus.ManualEnabled;
+            if (clearedManual)
+            {
+                settings.ManualFocus = false;
+                focus.SetManual(false);
+                if (focusMenu != null) focusMenu.IsChecked = false;
+            }
             focus.SuppressAutomaticUntilClear();
             UpdateFocusMode(false);
+            if (clearedManual) SaveSettings();
         }
 
         private static string StateLabel(string state)
