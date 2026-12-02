@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -141,11 +143,58 @@ internal static class MenuAndUpdaterTests
             string localOnlyScript = ProjectUpdateChecker.BuildUpdaterScript(555, fakeProject, false, false, Path.Combine(tempRoot, "u.log"));
             Check(localOnlyScript.Contains("$pullRemote = $false") && localOnlyScript.Contains("build.ps1"),
                 "Local-only updater script skips remote pull and runs build.ps1.");
+
+            TestUpdaterPull(tempRoot, 0);
+            TestUpdaterPull(tempRoot, 23);
         }
         finally
         {
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
+    }
+
+    private static void TestUpdaterPull(string tempRoot, int gitExitCode)
+    {
+        string project = Path.Combine(tempRoot, "pull-" + gitExitCode);
+        Directory.CreateDirectory(project);
+        string logPath = Path.Combine(project, "update.log");
+        File.WriteAllText(Path.Combine(project, "build.ps1"),
+            "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'build-reached') -Value 'yes'");
+        File.WriteAllText(Path.Combine(project, "update.ps1"),
+            ProjectUpdateChecker.BuildUpdaterScript(0, project, true, true, logPath), Encoding.UTF8);
+        string harness = Path.Combine(project, "test-update.ps1");
+        File.WriteAllText(harness,
+            "function git { & cmd.exe /d /c 'echo git-progress 1>&2 & exit /b " + gitExitCode + "' }\r\n" +
+            "function Start-Process { }\r\n" +
+            "function Add-Type { throw 'The test must not display a dialog.' }\r\n" +
+            "& (Join-Path $PSScriptRoot 'update.ps1')\r\n");
+
+        string powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        ProcessStartInfo start = new ProcessStartInfo(powershell,
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + harness + "\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using (Process process = Process.Start(start))
+        {
+            if (!process.WaitForExit(10000))
+            {
+                process.Kill();
+                process.WaitForExit();
+                throw new Exception("Update script timed out in the test project.");
+            }
+            Check(process.ExitCode == 0, "Update harness completed.");
+        }
+
+        string log = File.ReadAllText(logPath);
+        bool built = File.Exists(Path.Combine(project, "build-reached"));
+        if (gitExitCode == 0)
+            Check(built && log.Contains("git-progress") && !log.Contains("ERROR:"),
+                "Successful Git stderr is logged and does not prevent the build. " + log);
+        else
+            Check(!built && log.Contains("ERROR: git pull failed:") && log.Contains("git-progress"),
+                "A nonzero Git exit code still stops the update before the build. " + log);
     }
 
     private static void TestGroupedContextMenu(string assetsDir)

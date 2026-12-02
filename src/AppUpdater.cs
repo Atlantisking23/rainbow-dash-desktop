@@ -323,9 +323,16 @@ namespace RainbowDashDesktop
             sb.AppendLine("    if ($pullRemote) {");
             sb.AppendLine("        Write-UpdateLog 'Pulling remote updates...'");
             sb.AppendLine("        $pullArgs = if ($autoStash) { @('pull', '--ff-only', '--autostash') } else { @('pull', '--ff-only') }");
-            sb.AppendLine("        $pullOutput = & git @pullArgs 2>&1");
+            sb.AppendLine("        $previousErrorAction = $ErrorActionPreference");
+            sb.AppendLine("        try {");
+            sb.AppendLine("            $ErrorActionPreference = 'Continue'");
+            sb.AppendLine("            $pullOutput = & git @pullArgs 2>&1");
+            sb.AppendLine("            $pullExitCode = $LASTEXITCODE");
+            sb.AppendLine("        } finally {");
+            sb.AppendLine("            $ErrorActionPreference = $previousErrorAction");
+            sb.AppendLine("        }");
             sb.AppendLine("        Write-UpdateLog ($pullOutput -join ' | ')");
-            sb.AppendLine("        if ($LASTEXITCODE -ne 0) { throw ('git pull failed: ' + ($pullOutput -join ' ')) }");
+            sb.AppendLine("        if ($pullExitCode -ne 0) { throw ('git pull failed: ' + ($pullOutput -join ' ')) }");
             sb.AppendLine("    }");
             sb.AppendLine("    Write-UpdateLog 'Rebuilding RainbowDash.exe...'");
             sb.AppendLine("    $buildOutput = & (Join-Path $projectDir 'build.ps1') 2>&1");
