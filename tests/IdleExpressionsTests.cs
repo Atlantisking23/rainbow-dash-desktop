@@ -89,12 +89,13 @@ internal static class IdleExpressionsTests
         Check(EnhancedArt.Names.Length == 19, "EnhancedArt.Names holds all 19 enhanced action clips.");
 
         EnhancedAction action = new EnhancedAction();
-        action.Start("sneak-read", 1000, 2600, null, false);
+        action.Start("sneak-read", 1000, 2500, null, false, 24);
+        Check(action.FrameCount == 24, "EnhancedAction stores 24-frame clip count.");
         Check(action.Frame(1000) == 0, "sneak-read starts at frame 0.");
-        Check(action.Frame(1500) >= 1 && action.Frame(1500) <= 3, "sneak-read enters reading frames 1..3.");
-        action.JumpToFrame(4, 1500);
-        Check(action.Frame(1500) == 4, "JumpToFrame lands directly on startled hide frame 4.");
-        Check(!action.Finished(1500), "JumpToFrame keeps action active through remaining hide frames.");
+        Check(action.Frame(1900) >= 4 && action.Frame(1900) <= 15, "sneak-read enters reading frames 4..15.");
+        action.JumpToFrame(16, 1900);
+        Check(action.Frame(1900) == 16, "JumpToFrame lands directly on startled hop frame 16.");
+        Check(!action.Finished(1900), "JumpToFrame keeps action active through remaining hide frames.");
     }
 
     private static void TestScheduler()
@@ -257,9 +258,18 @@ internal static class IdleExpressionsTests
             Pump();
 
             EnhancedArt art = (EnhancedArt)Field(window, "enhancedArt");
-            Check(art.Complete, "All 19 enhanced action clips (114 cels) load completely.");
+            Check(art.Complete, "All 19 enhanced action clips load completely.");
             for (int i = 0; i < EnhancedArt.Names.Length; i++)
-                Check(art.Has(EnhancedArt.Names[i]), "EnhancedArt loaded all 6 frames for " + EnhancedArt.Names[i]);
+                Check(art.Has(EnhancedArt.Names[i]), "EnhancedArt loaded all frames for " + EnhancedArt.Names[i]);
+            string[] smoothClips = new string[] {
+                "wing-stretch", "impatient", "hover-kick", "sneak-read",
+                "yawn", "cider", "salute", "ear-tail", "sleep-roll"
+            };
+            for (int i = 0; i < smoothClips.Length; i++)
+            {
+                Check(art.FrameCount(smoothClips[i]) == 24, smoothClips[i] + " loads all 24 smooth frames.");
+                Check(art.Get(smoothClips[i], 23) != null, smoothClips[i] + " exposes frame 23 cleanly.");
+            }
 
             Grid root = (Grid)Field(window, "root");
             MenuItem actionsMenu = null;
@@ -299,11 +309,11 @@ internal static class IdleExpressionsTests
             Check(burstCanvas.Visibility == Visibility.Visible, "hover-kick emits visible CloudPuffs on burstCanvas.");
 
             Call(window, "StartEnhancedAction", "sneak-read", false);
-            Check(action.Active && action.Name == "sneak-read", "sneak-read starts cleanly.");
+            Check(action.Active && action.Name == "sneak-read" && action.FrameCount == 24, "sneak-read starts cleanly at 24 frames.");
             long catchNow = clock.ElapsedMilliseconds + 600;
             bool caughtFirst = window.TryTriggerSneakReadCaught(catchNow, true);
             Check(caughtFirst, "TryTriggerSneakReadCaught catches Rainbow Dash while sneak-reading.");
-            Check(action.Frame(catchNow) == 4, "Caught reaction jumps immediately to startled-hide frame 4.");
+            Check(action.Frame(catchNow) == 16, "Caught reaction jumps immediately to startled-hop frame 16.");
             Check(bubble.ActiveCue == RainbowCue.EggheadCaught && bubble.Text == "我才不是书呆子，我是在查资料！",
                 "Caught reaction pops the exact Daring Do defense bubble.");
             Check(!window.TryTriggerSneakReadCaught(catchNow + 10, true), "Caught reaction fires only once per sneak-read.");

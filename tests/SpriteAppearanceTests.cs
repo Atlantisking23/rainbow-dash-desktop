@@ -222,7 +222,7 @@ internal static class SpriteAppearanceTests
             string[] runtime = Directory.GetFiles(assets, "*.png", SearchOption.AllDirectories)
                 .Where(delegate(string file) { string stem = Path.GetFileNameWithoutExtension(file); return stem.Length == 3 && stem.All(Char.IsDigit); })
                 .OrderBy(delegate(string file) { return file; }, StringComparer.Ordinal).ToArray();
-            Check(runtime.Length == 223, "The complete installed art inventory contains 223 runtime cels.");
+            Check(runtime.Length == 385, "The complete installed art inventory contains 385 runtime cels.");
             SpriteAppearance actual = new SpriteAppearance(assets);
             string[] guarded = { "frames/received/000.png", "frames/working/005.png", "frames/idle/000.png",
                 "rest/awake-idle/000.png", "enhanced/hair/000.png", "edge/top/000.png" };
@@ -266,7 +266,7 @@ internal static class SpriteAppearanceTests
             }
             foreach (KeyValuePair<string, string> originalHash in fileHashes)
                 Check(Hash(Path.Combine(assets, originalHash.Key)) == originalHash.Value, "Display calibration does not rewrite the original PNG: " + originalHash.Key);
-            Console.WriteLine("PASS " + checks + " sprite appearance checks; 223 cels, 33 groups, " + protectedPixels + " protected-color pixels");
+            Console.WriteLine("PASS " + checks + " sprite appearance checks; 385 cels, 33 groups, " + protectedPixels + " protected-color pixels");
             return 0;
         }
         catch (Exception error) { Console.WriteLine("FAIL " + error); return 1; }

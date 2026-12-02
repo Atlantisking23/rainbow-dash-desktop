@@ -567,7 +567,7 @@ namespace RainbowDashDesktop
             if (actionFrameIndex >= 0 && actionFrameIndex + 1 < args.Length)
             {
                 int value;
-                if (!Int32.TryParse(args[actionFrameIndex + 1], out value) || value < 0 || value > 5) throw new ArgumentException("--action-frame must be between 0 and 5.");
+                if (!Int32.TryParse(args[actionFrameIndex + 1], out value) || value < 0 || value > 63) throw new ArgumentException("--action-frame must be between 0 and 63.");
                 previewActionFrame = value;
             }
             previewFocus = args.Contains("--preview-focus");
@@ -1583,26 +1583,29 @@ namespace RainbowDashDesktop
         {
             if (name != null && name.StartsWith("dock-", StringComparison.Ordinal)) return 600;
             if (name == "preen") return 1500;
-            if (name == "wing-stretch") return 1500;
-            if (name == "impatient") return 1600;
-            if (name == "hover-kick") return 1500;
-            if (name == "sneak-read") return 2600;
-            if (name == "yawn") return 1850;
-            if (name == "cider") return 1800;
-            if (name == "salute") return 1500;
-            if (name == "ear-tail") return 900;
-            if (name == "sleep-roll") return 2000;
+            if (name == "wing-stretch") return 1650;
+            if (name == "impatient") return 1750;
+            if (name == "hover-kick") return 1550;
+            if (name == "sneak-read") return 2500;
+            if (name == "yawn") return 1950;
+            if (name == "cider") return 1850;
+            if (name == "salute") return 1600;
+            if (name == "ear-tail") return 1150;
+            if (name == "sleep-roll") return 2200;
             return 1200;
         }
 
         internal bool TryTriggerSneakReadCaught(long now, bool allowFrameZero = false)
         {
             if (sneakReadCaught || !enhancedAction.Active || enhancedAction.Name != "sneak-read") return false;
+            int count = Math.Max(6, enhancedAction.FrameCount);
             int frame = enhancedAction.Frame(now);
-            int minFrame = allowFrameZero ? 0 : 1;
-            if (frame < minFrame || frame > 3) return false;
+            int minFrame = allowFrameZero ? 0 : (count >= 24 ? 4 : 1);
+            int maxFrame = count >= 24 ? 15 : 3;
+            int caughtFrame = count >= 24 ? 16 : 4;
+            if (frame < minFrame || frame > maxFrame) return false;
             sneakReadCaught = true;
-            enhancedAction.JumpToFrame(4, now);
+            enhancedAction.JumpToFrame(caughtFrame, now);
             TriggerCustomRainbowCue(RainbowCue.EggheadCaught, "我才不是书呆子，我是在查资料！", now);
             AdvanceEnhanced();
             UpdateRenderCadence();
@@ -1621,7 +1624,7 @@ namespace RainbowDashDesktop
             sneakReadHasBaselineCursor = false;
             gaze.Reset(now); gazeFrame = -1;
             long duration = EnhancedActionDuration(name);
-            enhancedAction.Start(name, now, duration, null, reverse);
+            enhancedAction.Start(name, now, duration, null, reverse, enhancedArt.FrameCount(name));
             if (name == "hover-kick")
             {
                 EmitCompanionParticles(CompanionParticleKind.CloudPuffs, now);

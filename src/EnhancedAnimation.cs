@@ -23,22 +23,28 @@ namespace RainbowDashDesktop
             Complete = true;
             foreach (string name in Names)
             {
-                BitmapSource[] frames = new BitmapSource[6];
-                for (int i = 0; i < 6; i++)
+                string folder = Path.Combine(assets, "enhanced", name);
+                List<BitmapSource> loaded = new List<BitmapSource>();
+                for (int i = 0; i < 64; i++)
                 {
-                    string file = Path.Combine(assets, "enhanced", name, i.ToString("000") + ".png");
-                    if (!File.Exists(file)) { Complete = false; continue; }
+                    string file = Path.Combine(folder, i.ToString("000") + ".png");
+                    if (!File.Exists(file)) break;
                     BitmapImage bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.UriSource = new Uri(file, UriKind.Absolute); bitmap.EndInit(); bitmap.Freeze(); frames[i] = bitmap;
+                    bitmap.UriSource = new Uri(file, UriKind.Absolute); bitmap.EndInit(); bitmap.Freeze();
+                    loaded.Add(bitmap);
                 }
+                if (loaded.Count < 6) Complete = false;
+                BitmapSource[] frames = loaded.ToArray();
                 clips[name] = frames;
-                if (frames[5] != null) endpoints[name] = OpaqueBounds(frames[5]);
+                if (frames.Length > 0 && frames[frames.Length - 1] != null) endpoints[name] = OpaqueBounds(frames[frames.Length - 1]);
             }
         }
         public bool Has(string name)
-        { BitmapSource[] value; return clips.TryGetValue(name, out value) && Array.TrueForAll(value, delegate(BitmapSource frame) { return frame != null; }); }
+        { BitmapSource[] value; return clips.TryGetValue(name, out value) && value.Length >= 6 && Array.TrueForAll(value, delegate(BitmapSource frame) { return frame != null; }); }
+        public int FrameCount(string name)
+        { BitmapSource[] value; return clips.TryGetValue(name ?? "", out value) ? value.Length : 0; }
         public BitmapSource Get(string name, int frame)
-        { BitmapSource[] value; return clips.TryGetValue(name ?? "", out value) ? value[Math.Max(0, Math.Min(5, frame))] : null; }
+        { BitmapSource[] value; return clips.TryGetValue(name ?? "", out value) && value.Length > 0 ? value[Math.Max(0, Math.Min(value.Length - 1, frame))] : null; }
         public Rect Endpoint(string name)
         { Rect value; return endpoints.TryGetValue(name, out value) ? value : new Rect(0, 0, 512, 512); }
         public static Rect OpaqueBounds(BitmapSource source)
@@ -60,19 +66,40 @@ namespace RainbowDashDesktop
         public string PendingState { get; private set; }
         public long StartedAt { get; private set; }
         public long Duration { get; private set; }
+        public int FrameCount { get; private set; }
         public bool Reverse { get; private set; }
         public bool IsBridge { get { return PendingState != null; } }
         public bool Active { get { return Name != null; } }
         public void Start(string name, long now, long duration, string pendingState, bool reverse)
-        { Name = name; StartedAt = now; Duration = Math.Max(1, duration); PendingState = pendingState; Reverse = reverse; }
+        { Start(name, now, duration, pendingState, reverse, 6); }
+        public void Start(string name, long now, long duration, string pendingState, bool reverse, int frameCount)
+        { Name = name; StartedAt = now; Duration = Math.Max(1, duration); PendingState = pendingState; Reverse = reverse; FrameCount = Math.Max(1, frameCount); }
         public int Frame(long now)
         {
-            int[] weights = Weights(Name);
+            int count = Math.Max(1, FrameCount);
+            int[] weights = WeightsFor(Name, count);
             int total = 0; foreach (int weight in weights) total += weight;
             double time = Math.Max(0, now - StartedAt) * (double)total / Duration;
-            int frame = 5;
-            for (int i = 0; i < 6; i++) { if (time < weights[i]) { frame = i; break; } time -= weights[i]; }
-            return Reverse ? 5 - frame : frame;
+            int last = count - 1;
+            int frame = last;
+            for (int i = 0; i < count; i++) { if (time < weights[i]) { frame = i; break; } time -= weights[i]; }
+            return Reverse ? last - frame : frame;
+        }
+        private static int[] WeightsFor(string name, int count)
+        {
+            if (count == 6) return Weights(name);
+            int[] result = new int[count];
+            for (int i = 0; i < count; i++) result[i] = 100;
+            if (count == 24)
+            {
+                if (name == "salute") { result[8] = 135; result[12] = 175; result[13] = 140; }
+                else if (name == "wing-stretch") { result[7] = 140; result[11] = 140; }
+                else if (name == "yawn") { result[7] = 160; result[8] = 145; result[15] = 75; result[16] = 75; result[17] = 75; }
+                else if (name == "cider") { result[7] = 130; result[11] = 160; result[16] = 130; }
+                else if (name == "sneak-read") { result[6] = 130; result[12] = 150; result[16] = 120; result[17] = 150; }
+                else if (name == "hover-kick") { result[11] = 125; result[12] = 145; }
+            }
+            return result;
         }
         private static int[] Weights(string name)
         {
@@ -95,11 +122,13 @@ namespace RainbowDashDesktop
         public void JumpToFrame(int frameIndex, long now)
         {
             if (!Active) return;
-            int target = Math.Max(0, Math.Min(5, Reverse ? 5 - frameIndex : frameIndex));
-            int[] weights = Weights(Name);
+            int count = Math.Max(1, FrameCount);
+            int last = count - 1;
+            int target = Math.Max(0, Math.Min(last, Reverse ? last - frameIndex : frameIndex));
+            int[] weights = WeightsFor(Name, count);
             int total = 0;
             int before = 0;
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < count; i++)
             {
                 if (i < target) before += weights[i];
                 total += weights[i];
