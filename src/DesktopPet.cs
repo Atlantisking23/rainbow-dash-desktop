@@ -1140,8 +1140,13 @@ namespace RainbowDashDesktop
                 // terminal reaction its entire authored duration exactly once.
                 if (target == "completed" || target == "interrupted" || target == "error")
                 { wakeVisualHoldState = target; wakeVisualHoldUntil = now + Math.Max(1, clips[target].Duration); }
-                if (pendingAwakeAction != null && rest.RequestedTaskState == "idle")
-                { string action = pendingAwakeAction; pendingAwakeAction = null; StartEnhancedAction(action, false); }
+                if (pendingAwakeAction != null)
+                {
+                    string action = pendingAwakeAction;
+                    pendingAwakeAction = null;
+                    if (rest.RequestedTaskState == "idle" || action == "brohoof" || action == "cider" || action == "salute")
+                        StartEnhancedAction(action, false);
+                }
             }
             if (wakeVisualHoldState != null && now >= wakeVisualHoldUntil)
             {
@@ -1475,6 +1480,7 @@ namespace RainbowDashDesktop
             if (!wasDragging)
             {
                 dragStartedMs = interactionClock.ElapsedMilliseconds;
+                CancelEnhancedAction(true);
                 sprintDynamics.BeginDrag(lastPointerPosition, dragStartedMs);
                 NotifyRestInteraction(RestAttentionKind.Drag);
                 // Dragging dismisses an old preview, and never creates a task override.
@@ -1544,6 +1550,11 @@ namespace RainbowDashDesktop
             if (!drag.IsPressed) return false;
             bool wasDragging = drag.IsDragging;
             bool clicked = drag.End(allowClick);
+            if (!clicked)
+            {
+                pressCaughtSneakRead = false;
+                pressWokePet = false;
+            }
             // End first: ReleaseMouseCapture raises LostMouseCapture synchronously.
             if (petStage.IsMouseCaptured) petStage.ReleaseMouseCapture();
             if (wasDragging)
@@ -1571,6 +1582,9 @@ namespace RainbowDashDesktop
 
         private static string DockActionName(DockEdge edge)
         { return edge == DockEdge.Top ? "dock-top" : edge == DockEdge.Bottom ? "dock-bottom" : "dock-side"; }
+
+        private static bool IsAmbientEnhancedAction(string name)
+        { return name == "ear-tail" || name == "sleep-roll"; }
 
         private void PostponeIdleBehavior(long now)
         {
@@ -2138,7 +2152,7 @@ namespace RainbowDashDesktop
             {
                 string state = item;
                 MenuItem entry = new MenuItem { Header = StateLabel(state), Tag = state };
-                entry.Click += delegate { manualRestPreview = null; manualState = state; manualInteraction = false; manualUntil = DateTime.UtcNow.AddSeconds(8); ApplyState(state, true); };
+                entry.Click += delegate { UserIntervened(); if (IsDocked) ExpandDock(false); manualRestPreview = null; manualState = state; manualInteraction = false; manualUntil = DateTime.UtcNow.AddSeconds(8); ApplyState(state, true); };
                 preview.Items.Add(entry);
             }
             preview.Items.Add(new Separator());
@@ -2146,7 +2160,7 @@ namespace RainbowDashDesktop
             {
                 string kind = item;
                 MenuItem entry = new MenuItem { Header = kind == "awake" ? "清醒待机 · 自然站立" : kind == "sleeping" ? "云上小憩 · 蜷卧呼吸" : kind == "fall" ? "慢慢趴下入睡" : "醒来伸展", Tag = kind };
-                entry.Click += delegate { PreviewRest(kind); };
+                entry.Click += delegate { UserIntervened(); if (IsDocked) ExpandDock(false); PreviewRest(kind); };
                 preview.Items.Add(entry);
             }
             MenuItem automatic = new MenuItem { Header = "恢复任务状态" };
@@ -2237,7 +2251,11 @@ namespace RainbowDashDesktop
             dockEnabled.Click += delegate
             {
                 settings.EdgeDockingEnabled = dockEnabled.IsChecked;
-                if (!settings.EdgeDockingEnabled) ExpandDock(true);
+                if (!settings.EdgeDockingEnabled && IsDocked)
+                {
+                    UserIntervened();
+                    ExpandDock(true);
+                }
                 SaveSettings();
             };
             MenuItem autoFocus = new MenuItem { Header = "全屏时自动收边", IsCheckable = true, IsChecked = settings.AutoFocusWhenFullscreen };

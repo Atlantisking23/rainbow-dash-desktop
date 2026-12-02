@@ -445,15 +445,23 @@ namespace RainbowDashDesktop
             });
         }
 
+        private MessageBoxResult ShowUpdateMessageBox(string text, string caption, MessageBoxButton buttons, MessageBoxImage icon, MessageBoxResult defaultResult)
+        {
+            if (IsVisible)
+                return MessageBox.Show(this, text, caption, buttons, icon, defaultResult);
+            return MessageBox.Show(text, caption, buttons, icon, defaultResult);
+        }
+
         private void PresentUpdateReport(ProjectUpdateReport report)
         {
             if (report == null || report.Status == ProjectUpdateStatus.NotAProjectDirectory)
             {
-                MessageBox.Show(this,
+                ShowUpdateMessageBox(
                     report != null ? report.FormatSummary() : "未找到项目源码目录，无法检查更新。",
                     "云宝 · 检查更新",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    MessageBoxImage.Information,
+                    MessageBoxResult.OK);
                 return;
             }
 
@@ -463,7 +471,7 @@ namespace RainbowDashDesktop
                 ? "\n\n是否立即自动更新、重新编译并重启云宝？"
                 : "\n\n是否仍要重新编译并重启云宝？";
             MessageBoxResult defaultChoice = hasUpdate ? MessageBoxResult.Yes : MessageBoxResult.No;
-            MessageBoxResult choice = MessageBox.Show(this,
+            MessageBoxResult choice = ShowUpdateMessageBox(
                 report.FormatSummary() + question,
                 hasUpdate ? "云宝 · 发现项目更新" : "云宝 · 检查更新",
                 MessageBoxButton.YesNo,
@@ -499,11 +507,12 @@ namespace RainbowDashDesktop
             catch (Exception ex)
             {
                 App.Log("Start self update", ex);
-                MessageBox.Show(this,
+                ShowUpdateMessageBox(
                     "无法启动自动更新脚本：" + ex.Message,
                     "云宝 · 更新失败",
                     MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                    MessageBoxImage.Error,
+                    MessageBoxResult.OK);
             }
         }
     }

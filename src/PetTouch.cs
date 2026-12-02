@@ -84,6 +84,13 @@ namespace RainbowDashDesktop
                     if (Contains(StandingFlank, authored)) return PetTouchPart.Flank;
                     if (Contains(StandingTail, authored)) return PetTouchPart.Tail;
                     break;
+                case "enhanced:ear-tail":
+                    Point standingAuthored = new Point(AuthoredCelSize - authored.X, authored.Y);
+                    if (Contains(StandingHead, standingAuthored)) return PetTouchPart.Head;
+                    if (Contains(StandingWing, standingAuthored)) return PetTouchPart.Wing;
+                    if (Contains(StandingFlank, standingAuthored)) return PetTouchPart.Flank;
+                    if (Contains(StandingTail, standingAuthored)) return PetTouchPart.Tail;
+                    break;
                 case "enhanced:gaze-idle":
                     if (Contains(GazeHead, authored)) return PetTouchPart.Head;
                     if (Contains(GazeWing, authored)) return PetTouchPart.Wing;
@@ -199,6 +206,8 @@ namespace RainbowDashDesktop
 
         private void BeginPetTouch(PetTouchReaction reaction, long now)
         {
+            if (enhancedAction.Active && IsAmbientEnhancedAction(enhancedAction.Name))
+                CancelEnhancedAction(false);
             petTouchReaction = reaction;
             petTouchState = shownState;
             petTouchStarted = now;
@@ -324,8 +333,9 @@ namespace RainbowDashDesktop
 
         private bool CanGreetPetReturn()
         {
+            bool blockingEnhancedAction = enhancedAction.Active && !IsAmbientEnhancedAction(enhancedAction.Name);
             return IsVisible && settings.PersonalityActions && CanAnimatePetTouch() && shownState == "idle" &&
-                rest.IsQuiet && !rest.ManualSleepRequested && !enhancedAction.Active && !MenuIsOpen();
+                rest.IsQuiet && !rest.ManualSleepRequested && !blockingEnhancedAction && !MenuIsOpen();
         }
 
         [StructLayout(LayoutKind.Sequential)]

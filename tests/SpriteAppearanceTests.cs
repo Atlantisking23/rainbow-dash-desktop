@@ -250,8 +250,8 @@ internal static class SpriteAppearanceTests
             // These cyan cloud-outline samples sit inside the general coat
             // color range. White-only protection would miss them and recolor
             // the cloud while correcting the pony's actual skin fill.
-            string[] cloudFiles = { "frames/working/000.png", "frames/idle/000.png", "rest/fall-asleep/003.png" };
-            int[,] cloudSamples = { { 133, 388, 166, 207, 230, 230 }, { 414, 361, 149, 222, 244, 240 }, { 421, 351, 138, 210, 243, 252 } };
+            string[] cloudFiles = { "frames/working/000.png", "frames/idle/000.png", "rest/fall-asleep/003.png", "enhanced/sleep-roll/000.png" };
+            int[,] cloudSamples = { { 133, 388, 166, 207, 230, 230 }, { 414, 361, 149, 222, 244, 240 }, { 421, 351, 138, 210, 243, 252 }, { 414, 361, 149, 222, 244, 240 } };
             for (int sample = 0; sample < cloudFiles.Length; sample++)
             {
                 BitmapSource cloudSource = Load(Path.Combine(assets, cloudFiles[sample]));

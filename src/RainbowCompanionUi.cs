@@ -268,20 +268,23 @@ namespace RainbowDashDesktop
             }
         }
 
-        private void CelebrateMilestone(CompanionMilestone milestone, long now)
+        private void CelebrateMilestone(CompanionMilestone milestone, long now, bool playAction = true)
         {
             if (milestone == null) return;
             string line = String.Format(CultureInfo.InvariantCulture, "解锁新勋章「{0}」！咱俩真是绝佳搭档！", milestone.Title);
             EmitCompanionParticles(CompanionParticleKind.MilestoneRainbow, now);
             if (settings.SpeedEffects && !ReducedMotionActive)
                 sprintDynamics.TriggerRainboom(now);
-            string celebrateAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
-            if (celebrateAction != null && (shownState == "idle" || shownState == "completed") &&
-                (rest.Stage == RestStage.Awake || rest.Stage == RestStage.Waking) && !ReduceMotionEnabled &&
-                !IsDocked && !focus.IsActive)
+            if (playAction)
             {
-                StartEnhancedAction(celebrateAction, false);
-                PostponeIdleBehavior(now);
+                string celebrateAction = enhancedArt.Has("salute") ? "salute" : (enhancedArt.Has("proud") ? "proud" : null);
+                if (celebrateAction != null && (shownState == "idle" || shownState == "completed") &&
+                    (rest.Stage == RestStage.Awake || rest.Stage == RestStage.Waking) && !ReduceMotionEnabled &&
+                    !IsDocked && !focus.IsActive)
+                {
+                    StartEnhancedAction(celebrateAction, false);
+                    PostponeIdleBehavior(now);
+                }
             }
             PlayCompanionSound(CompanionSoundCue.Rainboom);
             TriggerCustomRainbowCue(RainbowCue.MilestoneUnlocked, line, now);
@@ -307,7 +310,7 @@ namespace RainbowDashDesktop
 
             if (unlocked.Count > 0)
             {
-                CelebrateMilestone(unlocked[0], now);
+                CelebrateMilestone(unlocked[0], now, false);
             }
             else
             {
@@ -379,13 +382,14 @@ namespace RainbowDashDesktop
         {
             bool eligible = !demo && !smokeTest && !drag.IsPressed && !edgePressed && !IsDocked && !focus.IsActive &&
                 !MenuIsOpen() && rest.Stage == RestStage.Awake && !PatrolInProgress && !ReducedMotionActive &&
-                (shownState == "idle" || shownState == "working") && !spritePresenter.IsTransitioning &&
-                petTouchPoseFamily != null;
+                (shownState == "idle" || shownState == "working") && petTouchPoseFamily != null;
             if (!eligible)
             {
                 headPetTracker.Reset();
                 return;
             }
+            if (spritePresenter.IsTransitioning)
+                return;
 
             bool overHead = false;
             if (ImageContains(spriteImage, windowPoint) && spriteImage.ActualWidth >= 1 && spriteImage.ActualHeight >= 1)
@@ -413,7 +417,8 @@ namespace RainbowDashDesktop
             TriggerRainbowCue(RainbowCue.HeadPetTsundere, now);
             PlayCompanionSound(CompanionSoundCue.Petting);
 
-            if (!PetTouchInProgress && !enhancedAction.Active && CanAnimatePetTouch())
+            bool blockingEnhancedAction = enhancedAction.Active && !IsAmbientEnhancedAction(enhancedAction.Name);
+            if (!PetTouchInProgress && !blockingEnhancedAction && CanAnimatePetTouch())
             {
                 if (shownState == "idle" && restArt.Has("awake-idle"))
                     BeginPetTouch(PetTouchReaction.AwakeBlink, now);

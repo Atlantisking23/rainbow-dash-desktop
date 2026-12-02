@@ -15,7 +15,11 @@ namespace RainbowDashDesktop
             "wing-stretch", "impatient", "hover-kick", "sneak-read", "yawn",
             "cider", "salute", "ear-tail", "sleep-roll", "brohoof"
         };
+        private const int MaxCachedClips = 4;
+        private readonly Dictionary<string, string[]> clipFiles = new Dictionary<string, string[]>();
         private readonly Dictionary<string, BitmapSource[]> clips = new Dictionary<string, BitmapSource[]>();
+        private readonly LinkedList<string> cacheOrder = new LinkedList<string>();
+        private readonly Dictionary<string, LinkedListNode<string>> cacheNodes = new Dictionary<string, LinkedListNode<string>>();
         private readonly Dictionary<string, Rect> endpoints = new Dictionary<string, Rect>();
         public bool Complete { get; private set; }
         public EnhancedArt(string assets)
@@ -24,29 +28,87 @@ namespace RainbowDashDesktop
             foreach (string name in Names)
             {
                 string folder = Path.Combine(assets, "enhanced", name);
-                List<BitmapSource> loaded = new List<BitmapSource>();
+                List<string> loaded = new List<string>();
                 for (int i = 0; i < 64; i++)
                 {
                     string file = Path.Combine(folder, i.ToString("000") + ".png");
                     if (!File.Exists(file)) break;
-                    BitmapImage bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.UriSource = new Uri(file, UriKind.Absolute); bitmap.EndInit(); bitmap.Freeze();
-                    loaded.Add(bitmap);
+                    if (new FileInfo(file).Length <= 0) { Complete = false; break; }
+                    loaded.Add(Path.GetFullPath(file));
                 }
                 if (loaded.Count < 6) Complete = false;
-                BitmapSource[] frames = loaded.ToArray();
-                clips[name] = frames;
-                if (frames.Length > 0 && frames[frames.Length - 1] != null) endpoints[name] = OpaqueBounds(frames[frames.Length - 1]);
+                clipFiles[name] = loaded.ToArray();
             }
         }
         public bool Has(string name)
-        { BitmapSource[] value; return clips.TryGetValue(name, out value) && value.Length >= 6 && Array.TrueForAll(value, delegate(BitmapSource frame) { return frame != null; }); }
+        { string[] files; return clipFiles.TryGetValue(name ?? "", out files) && files.Length >= 6; }
         public int FrameCount(string name)
-        { BitmapSource[] value; return clips.TryGetValue(name ?? "", out value) ? value.Length : 0; }
+        { string[] files; return clipFiles.TryGetValue(name ?? "", out files) ? files.Length : 0; }
         public BitmapSource Get(string name, int frame)
-        { BitmapSource[] value; return clips.TryGetValue(name ?? "", out value) && value.Length > 0 ? value[Math.Max(0, Math.Min(value.Length - 1, frame))] : null; }
+        {
+            string key = name ?? "";
+            string[] files;
+            if (!clipFiles.TryGetValue(key, out files) || files.Length == 0) return null;
+            int index = Math.Max(0, Math.Min(files.Length - 1, frame));
+            BitmapSource[] frames = GetOrCreateClipCache(key, files.Length);
+            BitmapSource bitmap = frames[index];
+            if (bitmap == null)
+            {
+                BitmapImage decoded = new BitmapImage();
+                decoded.BeginInit();
+                decoded.CacheOption = BitmapCacheOption.OnLoad;
+                decoded.UriSource = new Uri(files[index], UriKind.Absolute);
+                decoded.EndInit();
+                decoded.Freeze();
+                frames[index] = decoded;
+                bitmap = decoded;
+            }
+            return bitmap;
+        }
         public Rect Endpoint(string name)
-        { Rect value; return endpoints.TryGetValue(name, out value) ? value : new Rect(0, 0, 512, 512); }
+        {
+            string key = name ?? "";
+            Rect value;
+            if (endpoints.TryGetValue(key, out value)) return value;
+            int count = FrameCount(key);
+            if (count > 0)
+            {
+                BitmapSource last = Get(key, count - 1);
+                if (last != null)
+                {
+                    value = OpaqueBounds(last);
+                    endpoints[key] = value;
+                    return value;
+                }
+            }
+            return new Rect(0, 0, 512, 512);
+        }
+        internal int CachedClipCount { get { return clips.Count; } }
+        private BitmapSource[] GetOrCreateClipCache(string name, int length)
+        {
+            BitmapSource[] frames;
+            LinkedListNode<string> node;
+            if (clips.TryGetValue(name, out frames))
+            {
+                if (cacheNodes.TryGetValue(name, out node))
+                {
+                    cacheOrder.Remove(node);
+                    cacheOrder.AddLast(node);
+                }
+                return frames;
+            }
+            while (clips.Count >= MaxCachedClips && cacheOrder.First != null)
+            {
+                string oldest = cacheOrder.First.Value;
+                cacheOrder.RemoveFirst();
+                cacheNodes.Remove(oldest);
+                clips.Remove(oldest);
+            }
+            frames = new BitmapSource[length];
+            clips[name] = frames;
+            cacheNodes[name] = cacheOrder.AddLast(name);
+            return frames;
+        }
         public static Rect OpaqueBounds(BitmapSource source)
         {
             FormatConvertedBitmap rgba = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);

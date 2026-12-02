@@ -691,7 +691,8 @@ namespace RainbowDashDesktop
             if (focus.IsActive) rainbowBubble.Clear();
 
             bool reduced = ReducedMotionActive;
-            bool idleEligible = !reduced && !PatrolInProgress && !PetTouchInProgress && !enhancedAction.Active &&
+            bool blockingEnhancedAction = enhancedAction.Active && !IsAmbientEnhancedAction(enhancedAction.Name);
+            bool idleEligible = !reduced && !PatrolInProgress && !PetTouchInProgress && !blockingEnhancedAction &&
                 gazeFrame < 0 && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" &&
                 EffectiveRestPreview == null && settings.PersonalityActions && !drag.IsPressed &&
                 manualState == null && shownState == "idle" && !demo && !smokeTest;

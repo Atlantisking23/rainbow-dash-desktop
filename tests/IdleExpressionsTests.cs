@@ -238,6 +238,49 @@ internal static class IdleExpressionsTests
         postponeSched.Postpone(10000, 25000);
         Check(postponeSched.SampleAwake(20000, true, 10, 0, -1) == null,
             "Postpone delays awake idle expressions after user/patrol activity.");
+
+        IdleExpressionScheduler overduePostpone = new IdleExpressionScheduler(11);
+        overduePostpone.SampleAwake(0, true, 10, 0, -1);
+        overduePostpone.Postpone(260000, 25000);
+        Check(overduePostpone.SampleAwake(275000, true, 10, 0, -1) == null,
+            "Postpone also delays overdue impatient/long-timer expressions so they never cut in right after user interaction.");
+
+        IdleExpressionScheduler postNapSched = new IdleExpressionScheduler(19);
+        postNapSched.SampleAwake(0, true, 23, 0, -1);
+        postNapSched.OnWokeFromSleep(900000, false);
+        for (long t = 900000; t <= 930000; t += 2000)
+        {
+            IdleExpressionDecision afterNap = postNapSched.SampleAwake(t, true, 23, 0, -1);
+            Check(afterNap == null || (afterNap.ActionName != "sneak-read" && afterNap.ActionName != "impatient" && afterNap.ActionName != "yawn"),
+                "Waking from a long nap resets long idle clocks instead of spamming overdue sneak-read, impatient, or late-night yawn.");
+        }
+
+        IdleExpressionScheduler rearmYawnSched = new IdleExpressionScheduler(3);
+        rearmYawnSched.SampleAwake(0, true, 10, 0, 180000);
+        IdleExpressionDecision firstPreSleep = rearmYawnSched.SampleAwake(5000, true, 10, 0, 45000);
+        Check(firstPreSleep != null && firstPreSleep.ActionName == "yawn", "Pre-sleep yawn fires in first sleep countdown.");
+        rearmYawnSched.SampleAwake(10000, true, 10, 0, 260000);
+        IdleExpressionDecision secondPreSleep = rearmYawnSched.SampleAwake(15000, true, 10, 0, 45000);
+        Check(secondPreSleep != null && secondPreSleep.ActionName == "yawn",
+            "Pre-sleep yawn re-arms cleanly after user interaction resets the auto-sleep countdown.");
+
+        AppearanceProfile identity = new AppearanceProfile();
+        double pixelsPerSourceUnit = SpriteAppearance.CanvasHeight / 512.0;
+        double sideMargin = (SpriteAppearance.CanvasWidth - SpriteAppearance.CanvasHeight) / 2.0;
+        Func<double, double, Point> awakeToNorm = delegate(double ax, double ay)
+        {
+            double x = 512.0 - ax;
+            return new Point((x * pixelsPerSourceUnit + sideMargin) / SpriteAppearance.CanvasWidth,
+                ay * pixelsPerSourceUnit / SpriteAppearance.CanvasHeight);
+        };
+        Check(PetTouchRegions.Classify("enhanced:ear-tail", identity, false, awakeToNorm(360, 190)) == PetTouchPart.Head,
+            "ear-tail head region classifies identically to standing awake-idle.");
+        Check(PetTouchRegions.Classify("enhanced:ear-tail", identity, false, awakeToNorm(275, 320)) == PetTouchPart.Wing,
+            "ear-tail wing region classifies identically to standing awake-idle.");
+        Check(PetTouchRegions.Classify("enhanced:ear-tail", identity, false, awakeToNorm(236, 322)) == PetTouchPart.Flank,
+            "ear-tail flank region classifies identically to standing awake-idle.");
+        Check(PetTouchRegions.Classify("enhanced:ear-tail", identity, false, awakeToNorm(165, 340)) == PetTouchPart.Tail,
+            "ear-tail tail region classifies identically to standing awake-idle.");
     }
 
     private static void TestPetWindowIntegration(string assetsDir)
@@ -258,9 +301,10 @@ internal static class IdleExpressionsTests
             Pump();
 
             EnhancedArt art = (EnhancedArt)Field(window, "enhancedArt");
-            Check(art.Complete, "All 19 enhanced action clips load completely.");
+            Check(art.Complete, "All 20 enhanced action clips validate cleanly.");
+            Check(art.CachedClipCount == 0, "EnhancedArt avoids eagerly decoding all 300 PNG frames at startup.");
             for (int i = 0; i < EnhancedArt.Names.Length; i++)
-                Check(art.Has(EnhancedArt.Names[i]), "EnhancedArt loaded all frames for " + EnhancedArt.Names[i]);
+                Check(art.Has(EnhancedArt.Names[i]), "EnhancedArt registers all frames for " + EnhancedArt.Names[i]);
             string[] smoothClips = new string[] {
                 "wing-stretch", "impatient", "hover-kick", "sneak-read",
                 "yawn", "cider", "salute", "ear-tail", "sleep-roll", "brohoof"
@@ -270,6 +314,10 @@ internal static class IdleExpressionsTests
                 Check(art.FrameCount(smoothClips[i]) == 24, smoothClips[i] + " loads all 24 smooth frames.");
                 Check(art.Get(smoothClips[i], 23) != null, smoothClips[i] + " exposes frame 23 cleanly.");
             }
+            Check(art.CachedClipCount <= 4, "EnhancedArt bounds decoded clip cache to at most 4 clips.");
+            Rect dockSideEndpoint = art.Endpoint("dock-side");
+            Check(!dockSideEndpoint.IsEmpty && dockSideEndpoint.Width > 50 && dockSideEndpoint.Height > 50,
+                "Lazy Endpoint computation returns real opaque bounds for dock-side.");
 
             Grid root = (Grid)Field(window, "root");
             MenuItem interactMenu = null;
@@ -385,6 +433,84 @@ internal static class IdleExpressionsTests
             Check(action.Active && action.Name == "sleep-roll", "sleep-roll runs during RestStage.Sleeping.");
             Call(window, "PresentNormalSprite", sleepDoneNow);
             Check(presenter.Sequence == "enhanced:sleep-roll", "PresentNormalSprite renders enhanced:sleep-roll during sleep.");
+
+            Call(window, "NotifyRestInteraction", RestAttentionKind.Menu);
+            Call(window, "ObserveRestTask", "working", 1, sleepDoneNow + 100);
+            Call(window, "PerformBrohoof", sleepDoneNow + 120);
+            long wakeDoneNow = sleepDoneNow + RestController.WakeDurationMs + 300;
+            Call(window, "AdvanceRestState", wakeDoneNow);
+            Check(rest.Stage == RestStage.Awake && action.Active && action.Name == "brohoof",
+                "Explicit brohoof queued during waking still plays after wake even when a task is working.");
+            Call(window, "ObserveRestTask", "idle", 0, wakeDoneNow + 50);
+            Call(window, "ApplyState", "idle", true);
+
+            Call(window, "StartEnhancedAction", "ear-tail", false);
+            Check((bool)Call(window, "CanGreetPetReturn"),
+                "Ambient ear-tail does not suppress return greeting eligibility.");
+            Call(window, "StartEnhancedAction", "wing-stretch", false);
+            Check(!(bool)Call(window, "CanGreetPetReturn"),
+                "Full standing action still prevents overlapping return greeting.");
+            Call(window, "CancelEnhancedAction", false);
+
+            FieldInfo demoField = window.GetType().GetField("demo", BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo smokeField = window.GetType().GetField("smokeTest", BindingFlags.Instance | BindingFlags.NonPublic);
+            RestlessPegasusController restless = (RestlessPegasusController)Field(window, "restlessPegasus");
+            TranslateTransform attitude = (TranslateTransform)Field(window, "attitudeTranslate");
+            demoField.SetValue(window, false);
+            smokeField.SetValue(window, false);
+            try
+            {
+                long baseNow = wakeDoneNow + 120000;
+                restless.Postpone(baseNow - 100000);
+                Call(window, "AdvanceRainbowEffects", baseNow);
+                Call(window, "StartEnhancedAction", "ear-tail", false);
+                Call(window, "AdvanceRainbowEffects", baseNow + 20000);
+                Call(window, "CancelEnhancedAction", false);
+                Call(window, "StartEnhancedAction", "ear-tail", false);
+                Call(window, "AdvanceRainbowEffects", baseNow + 40000);
+                Call(window, "CancelEnhancedAction", false);
+                Call(window, "AdvanceRainbowEffects", baseNow + 50000);
+                Call(window, "AdvanceRainbowEffects", baseNow + 50200);
+                Check(attitude.Y < -5.0 && bubble.ActiveCue == RainbowCue.RestlessIdle,
+                    "Ambient ear-tail every 15..30s no longer starves the 50s RestlessPegasusController idle hop and RestlessIdle bubble.");
+            }
+            finally
+            {
+                demoField.SetValue(window, true);
+                smokeField.SetValue(window, true);
+            }
+
+            MenuItem windowMenu = null;
+            for (int i = 0; i < root.ContextMenu.Items.Count; i++)
+            {
+                MenuItem item = root.ContextMenu.Items[i] as MenuItem;
+                if (item != null && (item.Header as string) == "窗口与显示")
+                {
+                    windowMenu = item;
+                    break;
+                }
+            }
+            Check(windowMenu != null, "Context menu exposes 窗口与显示 submenu.");
+            MenuItem dockEnabledItem = null;
+            for (int i = 0; i < windowMenu.Items.Count; i++)
+            {
+                MenuItem item = windowMenu.Items[i] as MenuItem;
+                if (item != null && (item.Header as string) == "拖到边缘时躲藏")
+                {
+                    dockEnabledItem = item;
+                    break;
+                }
+            }
+            Check(dockEnabledItem != null, "窗口与显示 submenu exposes 拖到边缘时躲藏.");
+            Call(window, "SetManualFocus", true);
+            Check(focus.IsActive && uiSettings.ManualFocus && Field(window, "dockTarget") != null,
+                "Focus mode docks pet before testing dockEnabled uncheck.");
+            dockEnabledItem.IsChecked = false;
+            dockEnabledItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, dockEnabledItem));
+            Check(Field(window, "dockTarget") == null && !focus.IsActive && !uiSettings.ManualFocus,
+                "Disabling edge docking while in focus mode expands pet AND exits manual focus so interactions stay active.");
+            dockEnabledItem.IsChecked = true;
+            dockEnabledItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, dockEnabledItem));
 
             Check(SnapshotFile(settingsPath) == settingsBefore, "Smoke/demo run leaves settings.json untouched.");
             Check(SnapshotFile(companionPath) == companionBefore, "Smoke/demo run leaves companion.json untouched.");

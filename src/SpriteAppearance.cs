@@ -24,8 +24,17 @@ namespace RainbowDashDesktop
     {
         public const int CanvasWidth = 448, CanvasHeight = 400;
         private const double PixelScale = 400.0 / 512;
+        private const int MaxPreparedFrames = 96;
+
+        private sealed class PreparedEntry
+        {
+            public BitmapSource Bitmap;
+            public LinkedListNode<PreparedKey> Node;
+        }
+
         private readonly Dictionary<string, AppearanceProfile> profiles = new Dictionary<string, AppearanceProfile>(StringComparer.Ordinal);
-        private readonly Dictionary<PreparedKey, BitmapSource> prepared = new Dictionary<PreparedKey, BitmapSource>();
+        private readonly Dictionary<PreparedKey, PreparedEntry> prepared = new Dictionary<PreparedKey, PreparedEntry>();
+        private readonly LinkedList<PreparedKey> preparedOrder = new LinkedList<PreparedKey>();
         private readonly Dictionary<PreparedKey, BitmapSource> colored = new Dictionary<PreparedKey, BitmapSource>();
         private readonly Queue<PreparedKey> colorOrder = new Queue<PreparedKey>();
         private readonly int[] referenceCoat = { 142, 216, 252 };
@@ -92,8 +101,13 @@ namespace RainbowDashDesktop
         {
             if (source == null) return null;
             PreparedKey key = new PreparedKey(source, family ?? "", mirror);
-            BitmapSource value;
-            if (prepared.TryGetValue(key, out value)) return value;
+            PreparedEntry entry;
+            if (prepared.TryGetValue(key, out entry))
+            {
+                preparedOrder.Remove(entry.Node);
+                preparedOrder.AddLast(entry.Node);
+                return entry.Bitmap;
+            }
             AppearanceProfile p = Profile(family);
             BitmapSource display = ColorizeCore(source, family);
             double virtualHeight = 512.0 * source.PixelHeight / source.PixelWidth;
@@ -110,7 +124,14 @@ namespace RainbowDashDesktop
                 dc.Pop();
             }
             RenderTargetBitmap frame = new RenderTargetBitmap(CanvasWidth, CanvasHeight, 96, 96, PixelFormats.Pbgra32);
-            frame.Render(visual); frame.Freeze(); prepared[key] = frame;
+            frame.Render(visual); frame.Freeze();
+            while (prepared.Count >= MaxPreparedFrames && preparedOrder.First != null)
+            {
+                prepared.Remove(preparedOrder.First.Value);
+                preparedOrder.RemoveFirst();
+            }
+            LinkedListNode<PreparedKey> node = preparedOrder.AddLast(key);
+            prepared[key] = new PreparedEntry { Bitmap = frame, Node = node };
             return frame;
         }
 
@@ -166,7 +187,8 @@ namespace RainbowDashDesktop
         {
             bool hasCloud = family == "state:working" || family == "state:waiting" || family == "state:idle" ||
                 family == "rest:fall-asleep" || family == "rest:wake-up" || family == "enhanced:gaze-working" ||
-                family == "enhanced:close-book" || family == "enhanced:interrupt-book";
+                family == "enhanced:close-book" || family == "enhanced:interrupt-book" ||
+                family == "enhanced:sleep-roll";
             if (!hasCloud) return null;
             int count = width * height, minimum = Math.Max(32, count / 300);
             bool[] seen = new bool[count], cloud = new bool[count]; int[] queue = new int[count];

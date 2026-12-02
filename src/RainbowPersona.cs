@@ -1207,9 +1207,15 @@ namespace RainbowDashDesktop
         public void OnWokeFromSleep(long nowMs, bool forceStretch = false)
         {
             long now = Math.Max(0, nowMs);
+            quietStartedAt = now;
             preSleepYawnFired = false;
             sleepRollStartedAt = -1;
             nextSleepRollAt = -1;
+            impatientThresholdMs = NextRange(ImpatientMinMs, ImpatientMaxMs);
+            nextImpatientAt = -1;
+            nextSneakReadAt = now + NextRange(SneakReadMinMs, SneakReadMaxMs);
+            nextLateNightYawnAt = now + NextRange(LateNightYawnMinMs, LateNightYawnMaxMs);
+            nextAfternoonCiderAt = now + NextRange(AfternoonCiderMinMs, AfternoonCiderMaxMs);
             if (forceStretch || random.Next(100) < 45)
                 postWakeStretchAt = now + NextRange(PostWakeStretchMinMs, PostWakeStretchMaxMs);
             else
@@ -1223,6 +1229,10 @@ namespace RainbowDashDesktop
             long minDelay = Math.Max(4000, delayMs);
             nextMicroAt = Math.Max(nextMicroAt, now + Math.Max(MicroMinMs, minDelay));
             nextMidAt = Math.Max(nextMidAt, now + Math.Max(MidMinMs / 2, minDelay));
+            nextImpatientAt = Math.Max(nextImpatientAt, now + minDelay);
+            if (nextSneakReadAt >= 0) nextSneakReadAt = Math.Max(nextSneakReadAt, now + minDelay);
+            if (nextLateNightYawnAt >= 0) nextLateNightYawnAt = Math.Max(nextLateNightYawnAt, now + minDelay);
+            if (nextAfternoonCiderAt >= 0) nextAfternoonCiderAt = Math.Max(nextAfternoonCiderAt, now + minDelay);
         }
 
         public void ResetIdleClock(long nowMs)
@@ -1265,6 +1275,9 @@ namespace RainbowDashDesktop
                 nextMidAt = now + NextRange(MidMinMs, MidMaxMs);
                 return new IdleExpressionDecision { ActionName = "wing-stretch", Cue = RainbowCue.WingStretch, Silent = false };
             }
+
+            if (preSleepYawnFired && msUntilAutoSleep > PreSleepYawnMaxRemainingMs)
+                preSleepYawnFired = false;
 
             if (!preSleepYawnFired && msUntilAutoSleep >= PreSleepYawnMinRemainingMs && msUntilAutoSleep <= PreSleepYawnMaxRemainingMs)
             {
