@@ -242,6 +242,7 @@ namespace RainbowDashDesktop
                     : new List<CompanionMilestone>();
                 SaveCompanionMemory();
                 UpdateCompanionSummary();
+                ObserveMane5TaskOutcome(true, reaction.DurationSeconds >= 60, false, now);
 
                 if (unlocked.Count > 0)
                 {
@@ -261,6 +262,7 @@ namespace RainbowDashDesktop
             }
             else if (reaction.IsInterrupted)
             {
+                ObserveMane5TaskOutcome(false, false, true, now);
                 RainbowCue cue = reaction.ConsecutiveFailures >= 2
                     ? RainbowCue.LoyaltyComfort
                     : (shownState == "working" ? RainbowCue.EggheadCaught : reaction.Cue);
@@ -381,7 +383,7 @@ namespace RainbowDashDesktop
         private void ObserveHeadPetting(Point windowPoint, long now)
         {
             bool eligible = !demo && !smokeTest && !drag.IsPressed && !edgePressed && !IsDocked && !focus.IsActive &&
-                !MenuIsOpen() && rest.Stage == RestStage.Awake && !PatrolInProgress && !ReducedMotionActive &&
+                !MenuIsOpen() && rest.Stage == RestStage.Awake && !PatrolInProgress && !Mane5VisitInProgress && !ReducedMotionActive &&
                 (shownState == "idle" || shownState == "working") && petTouchPoseFamily != null;
             if (!eligible)
             {
@@ -521,6 +523,7 @@ namespace RainbowDashDesktop
                 : new List<CompanionMilestone>();
             SaveCompanionMemory();
             UpdateCompanionSummary();
+            ObserveMane5TaskOutcome(true, true, false, now);
 
             if (settings.SpeedEffects && !ReducedMotionActive)
                 sprintDynamics.TriggerRainboom(now);

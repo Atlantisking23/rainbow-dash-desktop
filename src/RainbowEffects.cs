@@ -664,7 +664,7 @@ namespace RainbowDashDesktop
         {
             if (ReducedMotionActive || IsDocked || dockLeaving || !IsVisible) return false;
             if (hasActiveRainbowVisuals) return true;
-            bool bubbleEligible = settings.CharacterLines && !focus.IsActive;
+            bool bubbleEligible = settings.CharacterLines && !focus.IsActive && !Mane5VisitInProgress;
             return rainbowBubble.IsFading(interactionClock.ElapsedMilliseconds, bubbleEligible, false);
         }
 
@@ -692,7 +692,7 @@ namespace RainbowDashDesktop
 
             bool reduced = ReducedMotionActive;
             bool blockingEnhancedAction = enhancedAction.Active && !IsAmbientEnhancedAction(enhancedAction.Name);
-            bool idleEligible = !reduced && !PatrolInProgress && !PetTouchInProgress && !blockingEnhancedAction &&
+            bool idleEligible = !reduced && !PatrolInProgress && !PetTouchInProgress && !Mane5VisitInProgress && !blockingEnhancedAction &&
                 gazeFrame < 0 && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" &&
                 EffectiveRestPreview == null && settings.PersonalityActions && !drag.IsPressed &&
                 manualState == null && shownState == "idle" && !demo && !smokeTest;
@@ -732,7 +732,7 @@ namespace RainbowDashDesktop
             bool particlesActive = AdvanceCompanionParticles(now, reduced || ReduceMotionEnabled || focus.IsActive);
             burstCanvas.Visibility = (tank.Visible || particlesActive) ? Visibility.Visible : Visibility.Collapsed;
 
-            bool bubbleEligible = settings.CharacterLines && !focus.IsActive;
+            bool bubbleEligible = settings.CharacterLines && !focus.IsActive && !Mane5VisitInProgress;
             RainbowBubbleFrame bubble = rainbowBubble.Sample(now, bubbleEligible, reduced);
             if (bubble.Visible)
             {

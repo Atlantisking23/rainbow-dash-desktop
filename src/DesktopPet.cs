@@ -726,6 +726,7 @@ namespace RainbowDashDesktop
             quotaRing.Update(new PetSnapshot(), demo, false);
             InitializeRainbowEffects();
             InitializeCompanionUi();
+            InitializeMane5Visit(assets);
 
             edgeCanvas = new Canvas { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
             root.Children.Add(edgeCanvas);
@@ -757,7 +758,7 @@ namespace RainbowDashDesktop
             saveTimer.Tick += delegate { saveTimer.Stop(); SaveSettings(); };
             SourceInitialized += WindowSourceInitialized;
             Loaded += WindowLoaded;
-            LocationChanged += delegate { SyncRainbowFxPlacement(); if (positioned && !closing && previewPath == null && !smokeTest && !PatrolInProgress) { saveTimer.Stop(); saveTimer.Start(); } };
+            LocationChanged += delegate { SyncRainbowFxPlacement(); SyncMane5VisitPlacement(); if (positioned && !closing && previewPath == null && !smokeTest && !PatrolInProgress) { saveTimer.Stop(); saveTimer.Start(); } };
             interactionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
             interactionTimer.Tick += delegate { UpdateInteraction(); };
             IsVisibleChanged += delegate { OnPetVisibilityChanged(); };
@@ -955,7 +956,11 @@ namespace RainbowDashDesktop
         private void ApplyState(string state, bool restart)
         {
             if (shownState == state && !restart) return;
-            if (state != "idle") CancelPatrol(interactionClock.ElapsedMilliseconds);
+            if (state != "idle")
+            {
+                CancelPatrol(interactionClock.ElapsedMilliseconds);
+                CancelMane5Visit(interactionClock.ElapsedMilliseconds, true);
+            }
             CancelPetTouch();
             string previousState = shownState;
             shownState = state;
@@ -1076,7 +1081,7 @@ namespace RainbowDashDesktop
             rest.ObserveTask(state, activeTasks, now);
             if (state != "idle" && state != before)
             {
-                manualRestPreview = null; pendingAwakeAction = null;
+                manualRestPreview = null; pendingAwakeAction = null; pendingMane5Visitor = null;
                 manualState = null; manualInteraction = false;
                 wakeVisualHoldState = null; wakeVisualHoldUntil = 0;
             }
@@ -1090,7 +1095,7 @@ namespace RainbowDashDesktop
             if (kind == RestAttentionKind.Drag && rest.Stage == RestStage.Waking) dragWakeVisualSuppressed = true;
             if (kind != RestAttentionKind.Pointer)
             { manualRestPreview = null; wakeVisualHoldState = null; wakeVisualHoldUntil = 0; }
-            if (kind == RestAttentionKind.Drag) pendingAwakeAction = null;
+            if (kind == RestAttentionKind.Drag) { pendingAwakeAction = null; pendingMane5Visitor = null; }
             AdvanceRestState(now);
         }
 
@@ -1107,6 +1112,7 @@ namespace RainbowDashDesktop
                 }
                 if (rest.Stage != RestStage.Awake)
                 {
+                    if (rest.Stage != RestStage.Waking) CancelMane5Visit(now, false);
                     CancelEnhancedAction(false); gaze.Reset(now); gazeFrame = -1;
                     pendingAwakeAction = null;
                 }
@@ -1124,6 +1130,7 @@ namespace RainbowDashDesktop
                     {
                         wokeFromSleeping = false;
                         idleExpressions.OnWokeFromSleep(now);
+                        OnMane5WokeFromSleep(now);
                     }
                     gaze.Reset(now);
                     gazeFrame = -1;
@@ -1147,6 +1154,7 @@ namespace RainbowDashDesktop
                     if (rest.RequestedTaskState == "idle" || action == "brohoof" || action == "cider" || action == "salute")
                         StartEnhancedAction(action, false);
                 }
+                TryStartPendingMane5Visit(now);
             }
             if (wakeVisualHoldState != null && now >= wakeVisualHoldUntil)
             {
@@ -1265,8 +1273,9 @@ namespace RainbowDashDesktop
             string touchFamily;
             bool touchMirror;
             bool touching = TryGetPetTouchFrame(now, out touchFrame, out touchFamily, out touchMirror);
-            if (spriteQuietOverlay && !overlay && !touching && shownState == "idle") restIdle.Reset(now);
-            spriteQuietOverlay = overlay || touching; playback.SetQuietOverlay(spriteQuietOverlay, now);
+            bool visiting = Mane5VisitInProgress;
+            if (spriteQuietOverlay && !overlay && !touching && !visiting && shownState == "idle") restIdle.Reset(now);
+            spriteQuietOverlay = overlay || touching || visiting; playback.SetQuietOverlay(spriteQuietOverlay, now);
             int index = playback.Sample(now, manualState != null && !manualInteraction && manualPreviewLoop);
             BitmapSource source = null;
             string family = null;
@@ -1286,6 +1295,7 @@ namespace RainbowDashDesktop
                 family = "enhanced:sleep-roll";
                 mirror = true;
             }
+            else if (TryGetMane5VisitRdFrame(now, out source, out family, out mirror)) { }
             else if (EffectiveRestPreview != null || rest.Stage != RestStage.Awake || playback.VisualState == "idle" && !overlay)
             {
                 string name = paintedRestName;
@@ -1381,6 +1391,7 @@ namespace RainbowDashDesktop
         {
             NotifyRestInteraction(RestAttentionKind.Menu);
             manualState = null; manualInteraction = false;
+            CancelMane5Visit(interactionClock.ElapsedMilliseconds, true);
             CancelEnhancedAction(false); gazeFrame = -1;
             manualRestPreview = kind; manualRestUntil = DateTime.UtcNow.AddSeconds(Math.Max(1, durationSeconds));
             manualRestStartedAt = interactionClock.ElapsedMilliseconds;
@@ -1394,6 +1405,7 @@ namespace RainbowDashDesktop
             manualRestPreview = null; manualRestUntil = DateTime.MinValue;
             pendingAwakeAction = null; wakeVisualHoldState = null; wakeVisualHoldUntil = 0;
             dragWakeVisualSuppressed = false; pressWokePet = false;
+            CancelMane5Visit(now, false);
             CancelEnhancedAction(false); gaze.Reset(now); gazeFrame = -1;
             lastEnhancedName = null; overlayEndingAt = -1;
             enhancedPony.Visibility = Visibility.Collapsed; previousPony.Visibility = Visibility.Collapsed;
@@ -1424,6 +1436,7 @@ namespace RainbowDashDesktop
                 AdvanceEnhanced();
                 AdvanceRestVisual(now);
                 AdvanceRainbowEffects(now);
+                AdvanceMane5Visit(now);
                 // Hover feedback expires smoothly between the one-second metadata polls.
                 if (lastSnapshot != null) UpdateStatusText(lastSnapshot);
                 }
@@ -1440,6 +1453,7 @@ namespace RainbowDashDesktop
             else if (EffectiveRestPreview == "wake" || rest.Stage == RestStage.Waking) label = "云宝醒来啦";
             else if (manualState != null && manualInteraction) label = "云宝来啦";
             else if (EffectiveRestPreview == "awake") label = "清醒待机";
+            else if (Mane5VisitStatusOverride() != null) label = Mane5VisitStatusOverride();
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "idle")
                 label = DateTime.UtcNow < hoverTextUntil ? "云宝在这儿" : focusSprint.IsRunning ? focusSprint.FormatStatusLabel(interactionClock.ElapsedMilliseconds) : "清醒待机";
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "working" && snapshot != null && snapshot.ActiveTasks > 1)
@@ -1534,6 +1548,7 @@ namespace RainbowDashDesktop
             long now = interactionClock.ElapsedMilliseconds;
             CancelPatrol(now);
             CancelPetTouch();
+            CancelMane5Visit(now, true);
             pressWokePet = rest.Stage != RestStage.Awake;
             NotifyRestInteraction(RestAttentionKind.Click);
             UserIntervened();
@@ -1591,6 +1606,7 @@ namespace RainbowDashDesktop
             personality.Postpone(now);
             idleExpressions.Postpone(now);
             restlessPegasus.Postpone(now);
+            mane5Scheduler.Postpone(now);
         }
 
         private static long EnhancedActionDuration(string name)
@@ -1634,6 +1650,7 @@ namespace RainbowDashDesktop
             if (rest.Stage != RestStage.Awake && !allowDuringSleep)
             { pendingAwakeAction = name; return; }
             long now = interactionClock.ElapsedMilliseconds;
+            CancelMane5Visit(now, true);
             CancelEnhancedAction(true);
             sneakReadCaught = false;
             sneakReadHasBaselineCursor = false;
@@ -1880,7 +1897,7 @@ namespace RainbowDashDesktop
                         TryTriggerSneakReadCaught(now);
                     }
                 }
-                bool eligible = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && rest.Stage == RestStage.Awake && wakeVisualHoldState == null && playback.VisualState == shownState && EffectiveRestPreview == null && settings.NearbyGaze && !IsDocked && !focus.IsActive && !drag.IsPressed && !enhancedAction.Active &&
+                bool eligible = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && !Mane5VisitInProgress && rest.Stage == RestStage.Awake && wakeVisualHoldState == null && playback.VisualState == shownState && EffectiveRestPreview == null && settings.NearbyGaze && !IsDocked && !focus.IsActive && !drag.IsPressed && !enhancedAction.Active &&
                     manualState == null && (shownState == "idle" || shownState == "working");
                 if (eligible && shownState == "working" && gazeFrame < 0) eligible = playback.CanStartQuietOverlay(now);
                 gazeFrame = gaze.Sample(eligible, distance, global.X - (area.Left + area.Width / 2), now);
@@ -1889,7 +1906,7 @@ namespace RainbowDashDesktop
             AdvanceRestState(now);
             ObservePetReturn(now);
             if (!demo && !smokeTest) AdvanceFocusSprint(now);
-            bool quietIdle = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" && EffectiveRestPreview == null && settings.PersonalityActions && !IsDocked && !focus.IsActive && !drag.IsPressed && manualState == null && shownState == "idle";
+            bool quietIdle = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && !Mane5VisitInProgress && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" && EffectiveRestPreview == null && settings.PersonalityActions && !IsDocked && !focus.IsActive && !drag.IsPressed && manualState == null && shownState == "idle";
             if (!demo && !smokeTest)
             {
                 int activeTasks = lastSnapshot != null ? lastSnapshot.ActiveTasks : 0;
@@ -1910,6 +1927,8 @@ namespace RainbowDashDesktop
                 IdleExpressionDecision sleepDecision = idleExpressions.SampleSleeping(now, sleepRollAllowed);
                 if (sleepDecision != null && enhancedArt.Has(sleepDecision.ActionName))
                     StartEnhancedAction(sleepDecision.ActionName, false);
+
+                SampleAutoMane5Visit(now);
             }
             else
             {
@@ -1935,7 +1954,7 @@ namespace RainbowDashDesktop
 
         private void ApplyFocusState(bool active)
         {
-            if (active) { CancelPatrol(interactionClock.ElapsedMilliseconds); CancelPetTouch(); }
+            if (active) { CancelPatrol(interactionClock.ElapsedMilliseconds); CancelPetTouch(); CancelMane5Visit(interactionClock.ElapsedMilliseconds, true); }
             focusApplied = active;
             CancelEnhancedAction(true); gazeFrame = -1; gaze.Reset(interactionClock.ElapsedMilliseconds);
             if (active)
@@ -2108,6 +2127,7 @@ namespace RainbowDashDesktop
 
             MenuItem interactMenu = BuildCompanionInteractMenu();
             interactMenu.Items.Add(new Separator());
+            interactMenu.Items.Add(BuildMane5InviteMenu());
             MenuItem actionsMenu = new MenuItem { Header = "云宝的小动作" };
             string[][] primaryActions = new string[][] {
                 new string[] { "hair", "甩一下刘海" },
@@ -2218,6 +2238,7 @@ namespace RainbowDashDesktop
             behaviorMenu.Items.Add(lowFrequency);
             behaviorMenu.Items.Add(patrolItem);
             AddRainbowPersonaBehaviorItems(behaviorMenu);
+            AddMane5BehaviorMenuItems(behaviorMenu);
             behaviorMenu.Items.Add(new Separator());
             AddCompanionCareMenuItems(behaviorMenu);
             menu.Items.Add(behaviorMenu);
@@ -2239,7 +2260,7 @@ namespace RainbowDashDesktop
                     CancelPatrol(interactionClock.ElapsedMilliseconds, false);
                     foreach (object obj in scale.Items) { MenuItem other = obj as MenuItem; if (other != null) other.IsChecked = Math.Abs((double)other.Tag - factor) < .01; }
                     ApplyScaleAndCollapse();
-                    Dispatcher.BeginInvoke(new Action(delegate { ClampToScreen(); SaveSettings(); }));
+                    Dispatcher.BeginInvoke(new Action(delegate { ClampToScreen(); SyncMane5VisitPlacement(); SaveSettings(); }));
                 };
                 scale.Items.Add(entry);
             }
@@ -2437,6 +2458,7 @@ namespace RainbowDashDesktop
             }
             CancelPatrol(interactionClock.ElapsedMilliseconds, false);
             CancelPetTouch();
+            CancelMane5Visit(interactionClock.ElapsedMilliseconds, false);
             ClearRainbowOverlaysForDock(interactionClock.ElapsedMilliseconds);
             edgeHover.Reset();
             edgeCanvas.Visibility = Visibility.Visible;
@@ -2696,6 +2718,7 @@ namespace RainbowDashDesktop
                             loaded.SleepDelayMinutes = 5;
                         if (loaded.BreakReminderMinutes != 0 && loaded.BreakReminderMinutes != 45 && loaded.BreakReminderMinutes != 60 && loaded.BreakReminderMinutes != 90)
                             loaded.BreakReminderMinutes = 60;
+                        loaded.VisitorFrequency = Mane5VisitScheduler.FrequencyKey(Mane5VisitScheduler.ParseFrequency(loaded.VisitorFrequency));
                         return loaded;
                     }
                 }
@@ -2735,6 +2758,7 @@ namespace RainbowDashDesktop
             SaveSettings();
             StopRenderCadence();
             DisposeRainbowFx();
+            DisposeMane5Visit();
             UnregisterVisibilityShortcut();
             CloseQuotaDetails();
             DisposeCompanionUi();

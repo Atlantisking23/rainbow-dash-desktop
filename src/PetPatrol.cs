@@ -126,7 +126,7 @@ namespace RainbowDashDesktop
         private bool CanPatrol()
         {
             return settings.AutonomousPatrol && !ReduceMotionEnabled && !demo && !smokeTest && positioned && IsVisible && !closing &&
-                !IsDocked && !dockLeaving && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() &&
+                !IsDocked && !dockLeaving && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() && !Mane5VisitInProgress &&
                 rest.CanRunIdleExtras && wakeVisualHoldState == null && EffectiveRestPreview == null &&
                 manualState == null && shownState == "idle" && playback.VisualState == "idle" &&
                 (lastSnapshot == null || lastSnapshot.ActiveTasks == 0);
