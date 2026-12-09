@@ -8,7 +8,7 @@
 
 ### 2026-12-05 · 五位小伙伴来串门
 
-![串门动画预览。苹果嘉儿抛来苹果酒，碧琪推来派对大炮，柔柔飞来加油，紫悦递书，珍奇送来星光墨镜。](docs/mane5-visit-highlights.gif)
+![串门动画预览。苹果嘉儿抛来苹果酒，碧琪推来派对大炮，柔柔飞来加油，紫悦递书，珍奇送来星光墨镜。](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/mane5-visit-highlights.gif)
 
 每位小伙伴都有自己的入场、道具和对话，云宝也会换一套专属动作来回应。
 
@@ -26,11 +26,11 @@
 
 从 **和云宝互动** 可以找云宝碰蹄、递一杯苹果酒，或夸她「酷上 20%」。碰蹄时她会伸出前蹄迎上来，听到夸赞会回一个闪电飞马队敬礼。当天的更新也修复了手动专注退出和任务中互动的衔接。
 
-![碰蹄、喝苹果酒和夸赞敬礼的三组动作](docs/menu-interactions-preview.gif)
+![碰蹄、喝苹果酒和夸赞敬礼的三组动作](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/menu-interactions-preview.gif)
 
 清醒时，云宝会展翅、刨蹄、悬停踢云、偷看小说和摆耳摇尾。困了会打哈欠，睡着还会在云上翻身。右键选择 **和云宝互动 → 云宝的小动作** 可预览小动作。
 
-![展翅、刨蹄、悬停踢云、偷看小说、摆耳摇尾、打哈欠和云上翻身的动作预览](docs/idle-actions-preview.gif)
+![展翅、刨蹄、悬停踢云、偷看小说、摆耳摇尾、打哈欠和云上翻身的动作预览](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/idle-actions-preview.gif)
 
 ### 2026-12-01 · DeepSeek Harness 任务同步
 
@@ -40,45 +40,45 @@ DeepSeek Harness 加入后，云宝能跟随本机 Codex、Gemini（Antigravity�
 
 完工后 6 秒内点云宝可以碰蹄，轻轻在她头部来回移动鼠标可以顺毛，触发爱心和表情回应。右键可以开启 15、25 或 45 分钟的番茄钟，陪伴战报里可查看任务、互动记录和勋章。
 
-![给云宝顺毛时的表情与爱心粒子](docs/companionship-preview.gif)
+![给云宝顺毛时的表情与爱心粒子](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/companionship-preview.gif)
 
 ### 2026-11-28 · 部位互动、彩虹音爆和小龟坦克
 
 清醒站立时，连点头部会甩刘海，点翅膀会整理羽毛，点尾巴或可爱标志会摆出得意的姿势。读书时连点书本，云宝也会抬头看你。
 
-![点击头部、翅膀和尾部时触发的甩刘海、整理羽毛和得意动作](docs/touch-reactions-preview.gif)
+![点击头部、翅膀和尾部时触发的甩刘海、整理羽毛和得意动作](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/touch-reactions-preview.gif)
 
 快速拖动云宝会拉出六色尾迹，持续高速拖动可触发侧视彩虹音爆。也可以右键选择 **和云宝互动 → 测试彩虹音爆特效**。
 
-![云宝飞过侧视彩虹音爆的特效预览](docs/rainboom-preview.gif)
+![云宝飞过侧视彩虹音爆的特效预览](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/rainboom-preview.gif)
 
 云宝睡满 15 分钟后，小龟坦克会戴着护目镜出现。在 **休息与睡眠 → 看看睡觉彩蛋（坦克）** 可以直接预览。
 
-![戴着护目镜的小龟坦克飞到熟睡的云宝身边](docs/tank-preview.gif)
+![戴着护目镜的小龟坦克飞到熟睡的云宝身边](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/tank-preview.gif)
 
 ### 2026-11-11 · 拖动冲刺
 
 按住云宝左右拖动，她会顺着拖动方向冲刺。拖动时维持原本的角色比例，松手后恢复当前任务动作。
 
-![向左和向右拖动时的冲刺姿势对照](docs/sprint-directions-preview.gif)
+![向左和向右拖动时的冲刺姿势对照](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/sprint-directions-preview.gif)
 
 ### 2026-11-09 · 收边探头
 
 把云宝拖到屏幕边缘松手，她会缩进去露个脑袋，额度环也会藏起来。悬停会多探出一点，点一下或往里拖可展开。这次更新对齐了左右收边、展开的姿势和位置。
 
-![左右两侧、上沿和下沿的探头表情演示](docs/docking-preview.gif)
+![左右两侧、上沿和下沿的探头表情演示](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/docking-preview.gif)
 
 ### 2026-11-03 · 清醒待机、云上睡眠和醒来
 
 10 月 28 日加入清醒站立和云上睡眠，11 月 3 日改善了状态切换。云宝平时站在桌面上等任务，长时间空闲后才趴到云上睡觉。新任务或主动互动会让她醒来，起身后接回当前任务的动作。
 
-![清醒站立、趴下入睡、云上小憩和醒来](docs/rest-preview.gif)
+![清醒站立、趴下入睡、云上小憩和醒来](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/rest-preview.gif)
 
 ### 2026-10-24 至 10-26 · 接单、翻页和额度环
 
 接到任务会抬蹄，处理时安静读书并翻页，结束时合书庆祝。中断也有独立动作。两个小圆环显示 Codex 五小时和一周的剩余额度，悬停可查看详情，双击可请求刷新。
 
-![接单、翻页、合书、庆祝、休息和冲刺的基础动作演示](docs/animation-preview.gif)
+![接单、翻页、合书、庆祝、休息和冲刺的基础动作演示](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/animation-preview.gif)
 
 ## 构建与运行
 
