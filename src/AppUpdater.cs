@@ -70,9 +70,13 @@ namespace RainbowDashDesktop
                         sb.AppendFormat(CultureInfo.InvariantCulture, "  • 以及另外 {0} 个文件\n", ModifiedLocalFiles.Length - shown);
                 }
             }
-            else
+            else if (RemoteChecked)
             {
                 sb.AppendLine("当前运行的云宝已是最新版本。");
+            }
+            else
+            {
+                sb.AppendLine("本地源码与当前运行程序一致（未检查远程更新）。");
             }
 
             if (!String.IsNullOrEmpty(Branch) || !String.IsNullOrEmpty(HeadShortHash))
@@ -223,62 +227,73 @@ namespace RainbowDashDesktop
             int remoteBehind = 0;
             string[] remoteSubjects = new string[0];
 
-            if (Directory.Exists(Path.Combine(projectDir, ".git")))
+            if (!Directory.Exists(Path.Combine(projectDir, ".git")))
+            {
+                remoteError = "当前目录不是 Git 仓库（例如通过 ZIP 下载），无法检查 GitHub 远程更新，仅完成本地源码检测";
+            }
+            else
             {
                 string outText, errText;
-                if (RunProcess("git", "rev-parse --abbrev-ref HEAD", projectDir, 4000, out outText, out errText) == 0)
-                    branch = outText.Trim();
-
-                if (RunProcess("git", "log -1 --format=%h%x1f%ct%x1f%s", projectDir, 4000, out outText, out errText) == 0)
+                if (RunProcess("git", "--version", projectDir, 4000, out outText, out errText) != 0)
                 {
-                    string[] parts = outText.Trim().Split('\x1f');
-                    if (parts.Length >= 3)
-                    {
-                        headHash = parts[0].Trim();
-                        long unixSeconds;
-                        if (Int64.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out unixSeconds))
-                            headCommitUtc = UnixEpochUtc.AddSeconds(unixSeconds);
-                        headSubject = parts[2].Trim();
-                    }
+                    remoteError = "未检测到 Git，无法检查远程仓库更新，仅完成本地源码检测";
                 }
-
-                if (RunProcess("git", "status --porcelain", projectDir, 4000, out outText, out errText) == 0)
-                    dirty = !String.IsNullOrWhiteSpace(outText);
-
-                string upstreamOut, upstreamErr;
-                int upstreamExit = RunProcess("git", "rev-parse --abbrev-ref --symbolic-full-name @{u}", projectDir, 4000, out upstreamOut, out upstreamErr);
-                if (upstreamExit == 0 && !String.IsNullOrWhiteSpace(upstreamOut))
+                else
                 {
-                    string fetchOut, fetchErr;
-                    int fetchExit = RunProcess("git", "fetch --quiet", projectDir, 10000, out fetchOut, out fetchErr);
-                    if (fetchExit == 0)
+                    if (RunProcess("git", "rev-parse --abbrev-ref HEAD", projectDir, 4000, out outText, out errText) == 0)
+                        branch = outText.Trim();
+
+                    if (RunProcess("git", "log -1 --format=%h%x1f%ct%x1f%s", projectDir, 4000, out outText, out errText) == 0)
                     {
-                        remoteChecked = true;
-                        string behindOut, behindErr;
-                        if (RunProcess("git", "rev-list --count HEAD..@{u}", projectDir, 4000, out behindOut, out behindErr) == 0)
+                        string[] parts = outText.Trim().Split('\x1f');
+                        if (parts.Length >= 3)
                         {
-                            int count;
-                            if (Int32.TryParse(behindOut.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out count))
-                                remoteBehind = Math.Max(0, count);
+                            headHash = parts[0].Trim();
+                            long unixSeconds;
+                            if (Int64.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out unixSeconds))
+                                headCommitUtc = UnixEpochUtc.AddSeconds(unixSeconds);
+                            headSubject = parts[2].Trim();
                         }
-                        if (remoteBehind > 0)
+                    }
+
+                    if (RunProcess("git", "status --porcelain", projectDir, 4000, out outText, out errText) == 0)
+                        dirty = !String.IsNullOrWhiteSpace(outText);
+
+                    string upstreamOut, upstreamErr;
+                    int upstreamExit = RunProcess("git", "rev-parse --abbrev-ref --symbolic-full-name @{u}", projectDir, 4000, out upstreamOut, out upstreamErr);
+                    if (upstreamExit == 0 && !String.IsNullOrWhiteSpace(upstreamOut))
+                    {
+                        string fetchOut, fetchErr;
+                        int fetchExit = RunProcess("git", "fetch --quiet", projectDir, 10000, out fetchOut, out fetchErr);
+                        if (fetchExit == 0)
                         {
-                            string logOut, logErr;
-                            if (RunProcess("git", "log -n 5 --format=%h %s HEAD..@{u}", projectDir, 4000, out logOut, out logErr) == 0)
+                            remoteChecked = true;
+                            string behindOut, behindErr;
+                            if (RunProcess("git", "rev-list --count HEAD..@{u}", projectDir, 4000, out behindOut, out behindErr) == 0)
                             {
-                                string[] lines = logOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                                remoteSubjects = lines;
+                                int count;
+                                if (Int32.TryParse(behindOut.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out count))
+                                    remoteBehind = Math.Max(0, count);
                             }
+                            if (remoteBehind > 0)
+                            {
+                                string logOut, logErr;
+                                if (RunProcess("git", "log -n 5 --format=%h %s HEAD..@{u}", projectDir, 4000, out logOut, out logErr) == 0)
+                                {
+                                    string[] lines = logOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                                    remoteSubjects = lines;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            remoteError = "暂无法连接远程仓库，已完成本地项目检测";
                         }
                     }
                     else
                     {
-                        remoteError = "暂无法连接远程仓库，已完成本地项目检测";
+                        remoteError = "当前分支未配置远程追踪，已完成本地项目检测";
                     }
-                }
-                else
-                {
-                    remoteError = "当前分支未配置远程追踪，已完成本地项目检测";
                 }
             }
 

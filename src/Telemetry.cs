@@ -330,7 +330,7 @@ namespace RainbowDashDesktop
                     {
                         if (success && (liveQuota == null || reading.UpdatedUtc >= liveQuota.UpdatedUtc)) liveQuota = reading;
                         quotaFailure = success ? "" : status ?? "unavailable";
-                        quotaSchedule.Finish(DateTime.UtcNow, success);
+                        quotaSchedule.Finish(DateTime.UtcNow, success, status);
                     }
                     try { wake.Set(); } catch (ObjectDisposedException) { }
                 }
@@ -369,7 +369,9 @@ namespace RainbowDashDesktop
                     target.WeekRemaining = weekExpired ? null : selected.WeekRemaining;
                     expired = fiveExpired || weekExpired;
                 }
-                target.QuotaStatus = quotaSchedule.InFlight ? "refreshing" : !String.IsNullOrEmpty(quotaFailure) ? "retrying" :
+                bool unavailable = String.Equals(quotaFailure, "unavailable", StringComparison.Ordinal);
+                target.QuotaStatus = quotaSchedule.InFlight ? "refreshing" :
+                    !String.IsNullOrEmpty(quotaFailure) && !unavailable ? "retrying" :
                     expired ? "expired" : selected == null ? "unavailable" : "ok";
             }
             if (resetRequested) SignalQuota();
@@ -424,6 +426,13 @@ namespace RainbowDashDesktop
                     foreach (SessionTrack session in sessions.Values) session.ReplayRequested = true;
                     lock (discoveryGate) fullScanRequested = true;
                     nextDiscovery = DateTime.MinValue;
+                    bool retryUnavailable = false;
+                    lock (quotaGate)
+                    {
+                        if (!quotaSchedule.InFlight && String.Equals(quotaFailure, "unavailable", StringComparison.Ordinal))
+                        { quotaSchedule.Request(now); retryUnavailable = true; }
+                    }
+                    if (retryUnavailable) SignalQuota();
                 }
                 return;
             }
@@ -753,7 +762,19 @@ namespace RainbowDashDesktop
 
         internal void Finish(DateTime now, bool success)
         {
+            Finish(now, success, null);
+        }
+
+        internal void Finish(DateTime now, bool success, string status)
+        {
             InFlight = false;
+            if (!success && String.Equals(status, "unavailable", StringComparison.Ordinal))
+            {
+                failures = 0;
+                NextAttemptUtc = requestedDuringFlight ? now : now.AddSeconds(300);
+                requestedDuringFlight = false;
+                return;
+            }
             failures = success ? 0 : Math.Min(3, failures + 1);
             NextAttemptUtc = requestedDuringFlight ? now : now.AddSeconds(success ? 60 : failures == 1 ? 15 : failures == 2 ? 30 : 60);
             requestedDuringFlight = false;

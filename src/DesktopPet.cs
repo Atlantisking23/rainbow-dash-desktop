@@ -964,9 +964,16 @@ namespace RainbowDashDesktop
             if (snapshot.QuotaStatus == "retrying")
             {
                 if (snapshot.QuotaLastFailure == "auth-required") return "额度需要登录 · 请检查 ChatGPT / Codex 登录状态";
-                return "额度刷新暂时失败 · 保留最近记录，自动重试中";
+                return snapshot.QuotaUpdatedUtc.HasValue
+                    ? "额度刷新暂时失败 · 保留最近记录，自动重试中"
+                    : "额度刷新暂时失败 · 自动重试中";
             }
-            if (snapshot.QuotaStatus == "unavailable") return "暂未取得额度 · 将自动重试";
+            if (snapshot.QuotaStatus == "unavailable")
+            {
+                if (snapshot.QuotaLastFailure == "unavailable")
+                    return "未检测到本机官方 Codex · 额度功能待启用";
+                return "暂未取得额度 · 将自动重试";
+            }
             return snapshot.QuotaSource == "account/rateLimits/read" ? "官方额度接口 · 每分钟自动刷新" : "本地额度快照 · 等待官方接口同步";
         }
 

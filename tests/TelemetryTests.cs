@@ -79,6 +79,14 @@ public static class TelemetryTests
         Assert(schedule.TryStart(now.AddSeconds(171)), "reset expiry bypasses the ordinary minute interval");
         schedule.Finish(now.AddSeconds(171), false);
         Assert(!schedule.TryStart(now.AddSeconds(172)), "failure after reset respects backoff instead of spinning on the expired cache");
+        QuotaRefreshSchedule unavailableSchedule = new QuotaRefreshSchedule();
+        Assert(unavailableSchedule.TryStart(now), "unavailable schedule runs initial probe");
+        unavailableSchedule.Finish(now, false, "unavailable");
+        Assert(!unavailableSchedule.TryStart(now.AddSeconds(299)) && unavailableSchedule.TryStart(now.AddSeconds(300)),
+            "missing Codex CLI backs off five minutes instead of retrying every minute");
+        unavailableSchedule.Finish(now.AddSeconds(300), false, "unavailable");
+        unavailableSchedule.Request(now.AddSeconds(302));
+        Assert(unavailableSchedule.TryStart(now.AddSeconds(302)), "manual or launch-triggered request still bypasses the unavailable backoff");
 
         string fixtureParent = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "work", "reconnect-fix"));
         string fixtureRoot = Path.Combine(fixtureParent, "quota-fixtures-" + Guid.NewGuid().ToString("N"));
