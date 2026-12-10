@@ -230,7 +230,7 @@ namespace RainbowDashDesktop
             return cpu;
         }
 
-        private static bool HasOpaquePixels(BitmapSource bitmap)
+        internal static bool HasOpaquePixels(BitmapSource bitmap)
         {
             if (bitmap == null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0) return false;
             BitmapSource bgra = bitmap.Format == PixelFormats.Pbgra32 || bitmap.Format == PixelFormats.Bgra32

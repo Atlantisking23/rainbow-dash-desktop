@@ -259,6 +259,33 @@ internal static class SpritePresentationTests
             int opaque = 0;
             for (int i = 3; i < checkPx.Length; i += 4) if (checkPx[i] > 200) opaque++;
             Check(opaque > 20000, "CPU sprite fallback preserves opaque character pixels when RenderTargetBitmap is unavailable.");
+
+            // 3. Edge raster cache CPU fallback preserves opaque pixels and horizontal mirroring at 2x scale.
+            byte[] asymPx = new byte[64 * 64 * 4];
+            for (int y = 8; y < 56; y++) for (int x = 6; x < 24; x++)
+            {
+                int i = (y * 64 + x) * 4;
+                asymPx[i] = 240; asymPx[i + 1] = 190; asymPx[i + 2] = 90; asymPx[i + 3] = 255;
+            }
+            BitmapSource asymBmp = BitmapSource.Create(64, 64, 96, 96, PixelFormats.Pbgra32, null, asymPx, 64 * 4);
+            asymBmp.Freeze();
+            BitmapSource edgeNormal = SpriteRasterCache.RenderCpu(asymBmp, new Rect(0, 0, 84, 112), false, 168, 224);
+            BitmapSource edgeMirror = SpriteRasterCache.RenderCpu(asymBmp, new Rect(0, 0, 84, 112), true, 168, 224);
+            Check(edgeNormal.PixelWidth == 168 && edgeNormal.PixelHeight == 224 &&
+                edgeMirror.PixelWidth == 168 && edgeMirror.PixelHeight == 224,
+                "Edge CPU raster fallback outputs exact 2x physical dimensions.");
+            byte[] nPx = new byte[168 * 224 * 4], mPx = new byte[168 * 224 * 4];
+            edgeNormal.CopyPixels(nPx, 168 * 4, 0);
+            edgeMirror.CopyPixels(mPx, 168 * 4, 0);
+            int leftOpaqueNormal = 0, rightOpaqueNormal = 0, leftOpaqueMirror = 0, rightOpaqueMirror = 0;
+            for (int y = 0; y < 224; y++) for (int x = 0; x < 168; x++)
+            {
+                int aN = nPx[(y * 168 + x) * 4 + 3], aM = mPx[(y * 168 + x) * 4 + 3];
+                if (aN > 200) { if (x < 84) leftOpaqueNormal++; else rightOpaqueNormal++; }
+                if (aM > 200) { if (x < 84) leftOpaqueMirror++; else rightOpaqueMirror++; }
+            }
+            Check(leftOpaqueNormal > 5000 && rightOpaqueNormal == 0 && rightOpaqueMirror > 5000 && leftOpaqueMirror == 0,
+                "Edge CPU raster fallback preserves opaque pixels and flips horizontally when mirrored.");
         }
         finally
         {

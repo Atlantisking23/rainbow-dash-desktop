@@ -183,19 +183,103 @@ namespace RainbowDashDesktop
             Key key = new Key { Source = source, Rect = rectangle, Mirror = mirror, Width = width, Height = height };
             BitmapSource found;
             if (cache.TryGetValue(key, out found)) return found;
-            DrawingVisual visual = new DrawingVisual();
-            using (DrawingContext drawing = visual.RenderOpen())
-            {
-                drawing.PushTransform(new ScaleTransform(2, 2));
-                if (mirror) drawing.PushTransform(new ScaleTransform(-1, 1, rectangle.X + rectangle.Width / 2, rectangle.Y + rectangle.Height / 2));
-                drawing.DrawImage(source, rectangle);
-                if (mirror) drawing.Pop(); drawing.Pop();
-            }
-            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
-            RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(visual); bitmap.Freeze();
+            BitmapSource rendered = RenderWithFallback(source, rectangle, mirror, width, height);
             if (cache.Count >= 12) cache.Remove(order.Dequeue());
-            cache[key] = bitmap; order.Enqueue(key); return bitmap;
+            cache[key] = rendered; order.Enqueue(key); return rendered;
+        }
+
+        private static BitmapSource RenderWithFallback(BitmapSource source, Rect rectangle, bool mirror, int width, int height)
+        {
+            int safeWidth = Math.Max(1, width);
+            int safeHeight = Math.Max(1, height);
+            try
+            {
+                DrawingVisual visual = new DrawingVisual();
+                using (DrawingContext drawing = visual.RenderOpen())
+                {
+                    drawing.PushTransform(new ScaleTransform(2, 2));
+                    if (mirror) drawing.PushTransform(new ScaleTransform(-1, 1, rectangle.X + rectangle.Width / 2, rectangle.Y + rectangle.Height / 2));
+                    drawing.DrawImage(source, rectangle);
+                    if (mirror) drawing.Pop(); drawing.Pop();
+                }
+                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+                RenderTargetBitmap bitmap = new RenderTargetBitmap(safeWidth, safeHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual); bitmap.Freeze();
+                if (SpriteAppearance.HasOpaquePixels(bitmap) || !SpriteAppearance.HasOpaquePixels(source))
+                    return bitmap;
+            }
+            catch (Exception ex)
+            {
+                if (App.IsFatalRenderFailure(ex)) throw;
+                App.Log("SpriteRasterCache", ex);
+            }
+            return RenderCpu(source, rectangle, mirror, safeWidth, safeHeight);
+        }
+
+        internal static BitmapSource RenderCpu(BitmapSource source, Rect rectangle, bool mirror, int width, int height)
+        {
+            int safeWidth = Math.Max(1, width);
+            int safeHeight = Math.Max(1, height);
+            int dstStride = safeWidth * 4;
+            byte[] dstPx = new byte[dstStride * safeHeight];
+            if (source != null && source.PixelWidth > 0 && source.PixelHeight > 0 &&
+                !rectangle.IsEmpty && rectangle.Width > 0 && rectangle.Height > 0)
+            {
+                BitmapSource src = source.Format == PixelFormats.Pbgra32
+                    ? source
+                    : new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+                int sw = src.PixelWidth, sh = src.PixelHeight, srcStride = sw * 4;
+                byte[] srcPx = new byte[srcStride * sh];
+                src.CopyPixels(srcPx, srcStride, 0);
+                double invRectW = 1.0 / rectangle.Width;
+                double invRectH = 1.0 / rectangle.Height;
+                for (int y = 0; y < safeHeight; y++)
+                {
+                    double ly = (y + 0.5) * 0.5;
+                    double v = (ly - rectangle.Y) * invRectH;
+                    if (v < 0.0 || v > 1.0) continue;
+                    double srcYf = v * sh - 0.5;
+                    int y0 = Math.Max(0, Math.Min(sh - 1, (int)Math.Floor(srcYf)));
+                    int y1 = Math.Min(sh - 1, y0 + 1);
+                    double fy = Math.Max(0.0, Math.Min(1.0, srcYf - y0));
+                    int rowDst = y * dstStride;
+                    int row0 = y0 * srcStride;
+                    int row1 = y1 * srcStride;
+                    for (int x = 0; x < safeWidth; x++)
+                    {
+                        double lx = (x + 0.5) * 0.5;
+                        double u = (lx - rectangle.X) * invRectW;
+                        if (u < 0.0 || u > 1.0) continue;
+                        if (mirror) u = 1.0 - u;
+                        double srcXf = u * sw - 0.5;
+                        int x0 = Math.Max(0, Math.Min(sw - 1, (int)Math.Floor(srcXf)));
+                        int x1 = Math.Min(sw - 1, x0 + 1);
+                        double fx = Math.Max(0.0, Math.Min(1.0, srcXf - x0));
+                        int i00 = row0 + x0 * 4;
+                        int i10 = row0 + x1 * 4;
+                        int i01 = row1 + x0 * 4;
+                        int i11 = row1 + x1 * 4;
+                        double w00 = (1.0 - fx) * (1.0 - fy);
+                        double w10 = fx * (1.0 - fy);
+                        double w01 = (1.0 - fx) * fy;
+                        double w11 = fx * fy;
+                        int d = rowDst + x * 4;
+                        dstPx[d]     = ClampByte(srcPx[i00]     * w00 + srcPx[i10]     * w10 + srcPx[i01]     * w01 + srcPx[i11]     * w11);
+                        dstPx[d + 1] = ClampByte(srcPx[i00 + 1] * w00 + srcPx[i10 + 1] * w10 + srcPx[i01 + 1] * w01 + srcPx[i11 + 1] * w11);
+                        dstPx[d + 2] = ClampByte(srcPx[i00 + 2] * w00 + srcPx[i10 + 2] * w10 + srcPx[i01 + 2] * w01 + srcPx[i11 + 2] * w11);
+                        dstPx[d + 3] = ClampByte(srcPx[i00 + 3] * w00 + srcPx[i10 + 3] * w10 + srcPx[i01 + 3] * w01 + srcPx[i11 + 3] * w11);
+                    }
+                }
+            }
+            BitmapSource cpu = BitmapSource.Create(safeWidth, safeHeight, 96, 96, PixelFormats.Pbgra32, null, dstPx, dstStride);
+            cpu.Freeze();
+            return cpu;
+        }
+
+        private static byte ClampByte(double value)
+        {
+            int n = (int)Math.Round(value);
+            return n <= 0 ? (byte)0 : n >= 255 ? (byte)255 : (byte)n;
         }
     }
 }

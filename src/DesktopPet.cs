@@ -493,6 +493,7 @@ namespace RainbowDashDesktop
         private readonly Border missingArtBanner;
         private readonly TextBlock missingArt;
         private bool loggedSpritePresentFailure;
+        private bool loggedEdgeSpritePresentFailure;
         private readonly Border statusPill;
         private readonly TextBlock statusDot;
         private readonly TextBlock statusText;
@@ -622,7 +623,13 @@ namespace RainbowDashDesktop
             string assets = resolvedAssetsDirectory;
             edgeArt = new EdgeArt(assets);
             enhancedArt = new EnhancedArt(assets);
-            spriteAppearance = new SpriteAppearance(assets);
+            try { spriteAppearance = new SpriteAppearance(assets); }
+            catch (Exception ex)
+            {
+                if (App.IsFatalRenderFailure(ex)) throw;
+                App.Log("SpriteAppearance", ex);
+                spriteAppearance = new SpriteAppearance(null);
+            }
             restArt = new RestArt(assets);
             focus.SetManual(settings.ManualFocus || previewFocus);
             playback = new NaturalPlaybackController(clips, null);
@@ -1516,19 +1523,39 @@ namespace RainbowDashDesktop
             Rect union = Rect.Union(firstRect, secondRect);
             int width = Math.Max(1, (int)Math.Ceiling(Math.Round(union.Width * 2, 6)));
             int height = Math.Max(1, (int)Math.Ceiling(Math.Round(union.Height * 2, 6)));
-            if (edgeSpritePresenter == null || edgeSpriteWidth != width || edgeSpriteHeight != height)
-            { edgeSpriteWidth = width; edgeSpriteHeight = height; edgeSpritePresenter = new SpritePresenter(width, height); }
-            firstRect.Offset(-union.X, -union.Y);
-            secondRect.Offset(-union.X, -union.Y);
-            firstRect.Location = new Point(Math.Round(firstRect.X, 6), Math.Round(firstRect.Y, 6));
-            secondRect.Location = new Point(Math.Round(secondRect.X, 6), Math.Round(secondRect.Y, 6));
-            BitmapSource preparedFirst = edgeRasterCache.Render(first, firstRect, mirrorFirst, width, height);
-            BitmapSource preparedSecond = Object.ReferenceEquals(first, second) && firstRect == secondRect && mirrorFirst == mirrorSecond
-                ? preparedFirst : edgeRasterCache.Render(second, secondRect, mirrorSecond, width, height);
-            edgeSpritePresenter.PresentWeighted(preparedFirst, preparedSecond, weight, "edge:" + dockTarget.Edge.ToString());
-            edgeSpriteImage.Source = edgeSpritePresenter.Output;
-            edgeSpriteImage.Width = width / 2.0; edgeSpriteImage.Height = height / 2.0;
-            Canvas.SetLeft(edgeSpriteImage, union.X); Canvas.SetTop(edgeSpriteImage, union.Y);
+            try
+            {
+                if (edgeSpritePresenter == null || edgeSpriteWidth != width || edgeSpriteHeight != height)
+                { edgeSpriteWidth = width; edgeSpriteHeight = height; edgeSpritePresenter = new SpritePresenter(width, height); }
+                Rect firstLocal = firstRect; firstLocal.Offset(-union.X, -union.Y);
+                Rect secondLocal = secondRect; secondLocal.Offset(-union.X, -union.Y);
+                firstLocal.Location = new Point(Math.Round(firstLocal.X, 6), Math.Round(firstLocal.Y, 6));
+                secondLocal.Location = new Point(Math.Round(secondLocal.X, 6), Math.Round(secondLocal.Y, 6));
+                BitmapSource preparedFirst = edgeRasterCache.Render(first, firstLocal, mirrorFirst, width, height);
+                BitmapSource preparedSecond = Object.ReferenceEquals(first, second) && firstLocal == secondLocal && mirrorFirst == mirrorSecond
+                    ? preparedFirst : edgeRasterCache.Render(second, secondLocal, mirrorSecond, width, height);
+                edgeSpritePresenter.PresentWeighted(preparedFirst, preparedSecond, weight, "edge:" + dockTarget.Edge.ToString());
+                edgeSpriteImage.Source = edgeSpritePresenter.Output ?? (weight >= 128 ? preparedSecond : preparedFirst);
+                edgeSpriteImage.RenderTransform = Transform.Identity;
+                edgeSpriteImage.Width = width / 2.0; edgeSpriteImage.Height = height / 2.0;
+                Canvas.SetLeft(edgeSpriteImage, union.X); Canvas.SetTop(edgeSpriteImage, union.Y);
+            }
+            catch (Exception ex)
+            {
+                if (App.IsFatalRenderFailure(ex)) throw;
+                if (!loggedEdgeSpritePresentFailure)
+                { loggedEdgeSpritePresentFailure = true; App.Log("EdgeSpritePresent", ex); }
+                bool useSecond = weight >= 128;
+                BitmapSource fallback = useSecond ? second : first;
+                Rect fallbackRect = useSecond ? secondRect : firstRect;
+                bool fallbackMirror = useSecond ? mirrorSecond : mirrorFirst;
+                edgeSpriteImage.Source = fallback;
+                edgeSpriteImage.RenderTransformOrigin = new Point(.5, .5);
+                edgeSpriteImage.RenderTransform = fallbackMirror ? (Transform)new ScaleTransform(-1, 1) : Transform.Identity;
+                edgeSpriteImage.Width = Math.Max(1, fallbackRect.Width);
+                edgeSpriteImage.Height = Math.Max(1, fallbackRect.Height);
+                Canvas.SetLeft(edgeSpriteImage, fallbackRect.X); Canvas.SetTop(edgeSpriteImage, fallbackRect.Y);
+            }
             edgeSpriteImage.Visibility = Visibility.Visible; edgeSpriteImage.Opacity = 1;
         }
 
@@ -1986,8 +2013,8 @@ namespace RainbowDashDesktop
                 width = contentWidth; height = contentHeight;
             }
             double normalizedX = (local.X - x) / width, normalizedY = (local.Y - y) / height;
-            if (Object.ReferenceEquals(image, spriteImage)) return spritePresenter.Hit(normalizedX, normalizedY);
-            if (Object.ReferenceEquals(image, edgeSpriteImage)) return edgeSpritePresenter != null && edgeSpritePresenter.Hit(normalizedX, normalizedY);
+            if (Object.ReferenceEquals(image, spriteImage) && Object.ReferenceEquals(bitmap, spritePresenter.Output)) return spritePresenter.Hit(normalizedX, normalizedY);
+            if (Object.ReferenceEquals(image, edgeSpriteImage) && edgeSpritePresenter != null && Object.ReferenceEquals(bitmap, edgeSpritePresenter.Output)) return edgeSpritePresenter.Hit(normalizedX, normalizedY);
             return AlphaMaskCache.Hit(bitmap, normalizedX, normalizedY);
         }
 
