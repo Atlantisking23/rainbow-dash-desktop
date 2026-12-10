@@ -36,12 +36,13 @@ public static class TelemetryTests
         internal readonly ManualResetEvent Release = new ManualResetEvent(false);
         internal QuotaReading Result;
         internal bool Disposed, Fail;
+        internal string FailureStatus = "service-error";
         public bool TryRead(out QuotaReading reading, out string status)
         {
             Entered.Set();
             Release.WaitOne();
             reading = Disposed || Fail ? null : Result;
-            status = Disposed ? "stopped" : Fail ? "service-error" : "live";
+            status = Disposed ? "stopped" : Fail ? FailureStatus : "live";
             return reading != null;
         }
         public void Dispose() { Disposed = true; Release.Set(); }
@@ -109,6 +110,18 @@ public static class TelemetryTests
                 WaitUntil(delegate { return monitor.Read().QuotaLastFailure == "service-error"; }, "quota API failures are exposed separately from task connection");
                 PetSnapshot fallback = monitor.Read();
                 Assert(fallback.ConnectionStatus == "connected" && fallback.QuotaStatus == "retrying" && fallback.FiveHourRemaining == 59 && fallback.WeekRemaining == 41, "quota failure preserves valid cached values without claiming the quota service is connected");
+            }
+            string cleanRoot = Path.Combine(fixtureRoot, "no-codex-clean");
+            Directory.CreateDirectory(cleanRoot);
+            FakeQuotaReader unavailable = new FakeQuotaReader { Fail = true, FailureStatus = "unavailable" };
+            unavailable.Release.Set();
+            using (CodexMonitor monitor = new CodexMonitor(cleanRoot, delegate { return new ProcessReading { Running = false, Complete = true }; }, false, unavailable, true))
+            {
+                monitor.PollForTest(now);
+                WaitUntil(delegate { return monitor.Read().QuotaLastFailure == "unavailable"; }, "missing official Codex exposes unavailable quota reason");
+                PetSnapshot cleanSnap = monitor.Read();
+                Assert(cleanSnap.QuotaStatus == "unavailable" && !cleanSnap.FiveHourRemaining.HasValue && !cleanSnap.WeekRemaining.HasValue,
+                    "a fresh machine without Codex reports unavailable quota instead of a permanent retrying failure");
             }
             string expiredLine = quotaLine.Replace(reset.ToString(), ((long)(now.AddSeconds(-10) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds).ToString());
             File.WriteAllText(Path.Combine(fixtureRoot, "rollout-quota.jsonl"), MetadataLine() + expiredLine);

@@ -359,6 +359,23 @@ internal static class SpritePresentationTests
                 }
                 finally { try { Directory.Delete(partialDir, true); } catch { } }
 
+                // Corrupt presentation.json safety: PetWindow falls back to default calibration instead of crashing at startup.
+                string corruptDir = Path.Combine(Path.GetTempPath(), "rd_corrupt_pres_ui_" + Guid.NewGuid().ToString("N"));
+                string corruptIdleDst = Path.Combine(corruptDir, "frames", "idle");
+                Directory.CreateDirectory(corruptIdleDst);
+                try
+                {
+                    foreach (string f in Directory.GetFiles(idleFramesSrc, "*.png"))
+                        File.Copy(f, Path.Combine(corruptIdleDst, Path.GetFileName(f)), true);
+                    File.WriteAllText(Path.Combine(corruptDir, "presentation.json"), "{corrupt-json");
+                    PetWindow corruptWin = new PetWindow(new string[] { "--demo", "--smoke-test", "--preview-state", "idle", "--assets-dir", corruptDir }, null);
+                    Call(corruptWin, "PresentSprite", 1000L);
+                    Image corruptSprite = (Image)Field(corruptWin, "spriteImage");
+                    Check(corruptSprite.Visibility == Visibility.Visible && corruptSprite.Source != null,
+                        "Corrupt presentation.json degrades to default calibration without crashing startup.");
+                }
+                finally { try { Directory.Delete(corruptDir, true); } catch { } }
+
                 Check(Field(window, "monitor") == null && (File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null) == settingsBefore,
                     "Rendering verification starts no account worker and changes no user settings.");
                 Console.WriteLine("PASS SpritePresentationTests " + checks + " checks"); result = 0;

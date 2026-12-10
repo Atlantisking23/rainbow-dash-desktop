@@ -109,6 +109,22 @@ internal static class MenuAndUpdaterTests
                 upToDate.FormatSummary().Contains("已是最新版本") && upToDate.FormatSummary().Contains("2f1fe3e"),
                 "UpToDate evaluation formats branch, hash, and up-to-date message.");
 
+            string fakeExe = Path.Combine(fakeProject, "RainbowDash.exe");
+            File.WriteAllBytes(fakeExe, new byte[] { 1, 2, 3 });
+            File.SetLastWriteTimeUtc(fakeExe, baseUtc.AddMinutes(5));
+            ProjectUpdateReport zipReport = ProjectUpdateChecker.Check(fakeProject, fakeExe);
+            string zipSummary = zipReport.FormatSummary();
+            Check(zipReport.Status == ProjectUpdateStatus.UpToDate && !zipReport.RemoteChecked &&
+                !String.IsNullOrEmpty(zipReport.RemoteError) && !zipSummary.Contains("已是最新版本") &&
+                zipSummary.Contains("未检查远程更新"),
+                "Download-ZIP project without .git explains remote check was skipped instead of falsely claiming up-to-date: " + zipSummary);
+
+            ProjectUpdateReport uncheckedLocal = ProjectUpdateChecker.Evaluate(fakeProject, fakeExe, baseUtc,
+                "", "", "", null, false, new string[0], false, "未检测到 Git", 0, new string[0]);
+            string uncheckedSummary = uncheckedLocal.FormatSummary();
+            Check(!uncheckedSummary.Contains("已是最新版本") && uncheckedSummary.Contains("未检查远程更新") && uncheckedSummary.Contains("未检测到 Git"),
+                "Unchecked remote update reports local parity with remote warning instead of latest version: " + uncheckedSummary);
+
             ProjectUpdateReport localModified = ProjectUpdateChecker.Evaluate(fakeProject, "RainbowDash.exe", baseUtc,
                 "main", "2f1fe3e", "smooth frames", baseUtc.AddMinutes(-3), true, detected, true, "", 0, new string[0]);
             Check(localModified.Status == ProjectUpdateStatus.LocalBuildAvailable && !localModified.ShouldPullRemote &&

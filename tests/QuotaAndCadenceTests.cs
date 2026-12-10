@@ -51,6 +51,15 @@ internal static class QuotaAndCadenceTests
                     "A missing quota is distinguishable from a real 0% quota.");
                 details.Close();
                 Check(Read(pet, "quotaDetailsWindow") == null, "Closing the panel clears its reference.");
+                string cleanLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "unavailable", QuotaLastFailure = "unavailable" });
+                Check(cleanLabel.Contains("未检测到") && !cleanLabel.Contains("失败") && !cleanLabel.Contains("保留最近记录"),
+                    "Clean PC without Codex shows calm unconfigured quota label instead of temporary failure: " + cleanLabel);
+                string retryNoCacheLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "retrying", QuotaLastFailure = "service-error", QuotaUpdatedUtc = null });
+                Check(retryNoCacheLabel.Contains("自动重试中") && !retryNoCacheLabel.Contains("保留最近记录"),
+                    "Retrying without any prior quota snapshot does not claim to retain a prior record: " + retryNoCacheLabel);
+                string retryCachedLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "retrying", QuotaLastFailure = "service-error", QuotaUpdatedUtc = DateTime.UtcNow.AddMinutes(-2) });
+                Check(retryCachedLabel.Contains("保留最近记录"),
+                    "Retrying with a cached quota snapshot retains the cached-record notice: " + retryCachedLabel);
                 pet.Show();
                 Check(quiet.IsEnabled, "Showing the pet restores its visual clock.");
                 Console.WriteLine("PASS QuotaAndCadenceTests " + checks + " checks");
