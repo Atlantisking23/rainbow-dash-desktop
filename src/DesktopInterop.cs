@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -9,6 +10,24 @@ using System.Windows.Media.Imaging;
 
 namespace RainbowDashDesktop
 {
+    internal sealed class PhysicalMonitor
+    {
+        public readonly string Id;
+        public readonly Rect Bounds;
+        public readonly Rect WorkArea;
+        public readonly bool IsPrimary;
+        public readonly double ScaleX;
+        public readonly double ScaleY;
+        internal PhysicalMonitor(string id, Rect bounds, Rect workArea, bool isPrimary, double scaleX, double scaleY)
+        {
+            Id = id ?? "";
+            Bounds = bounds;
+            WorkArea = workArea;
+            IsPrimary = isPrimary;
+            ScaleX = scaleX > 0.1 && !Double.IsNaN(scaleX) && !Double.IsInfinity(scaleX) ? scaleX : 1.0;
+            ScaleY = scaleY > 0.1 && !Double.IsNaN(scaleY) && !Double.IsInfinity(scaleY) ? scaleY : 1.0;
+        }
+    }
     internal sealed class FullscreenInfo
     {
         public readonly IntPtr WindowHandle;
@@ -36,6 +55,9 @@ namespace RainbowDashDesktop
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect bounds);
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        private delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
+        [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int count);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -113,9 +135,99 @@ namespace RainbowDashDesktop
                 SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
         }
 
+        internal static bool ApplyPetWindowStyles(IntPtr window)
+        {
+            return UpdateOwnExStyle(window, WsExToolWindow | WsExNoActivate, 0);
+        }
+
         internal static bool ApplyClickThroughOverlayStyles(IntPtr window)
         {
             return UpdateOwnExStyle(window, WsExToolWindow | WsExNoActivate | WsExTransparent, 0);
+        }
+
+        internal static bool TryGetMonitorDpiScale(IntPtr monitor, out double scaleX, out double scaleY)
+        {
+            scaleX = 1.0;
+            scaleY = 1.0;
+            if (monitor == IntPtr.Zero) return false;
+            try
+            {
+                uint dpiX, dpiY;
+                if (GetDpiForMonitor(monitor, 0, out dpiX, out dpiY) == 0 && dpiX >= 48 && dpiY >= 48 && dpiX <= 960 && dpiY <= 960)
+                {
+                    scaleX = dpiX / 96.0;
+                    scaleY = dpiY / 96.0;
+                    return true;
+                }
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+
+        internal static bool TryGetWindowDpiScale(IntPtr window, PresentationSource source, out double scaleX, out double scaleY)
+        {
+            scaleX = 1.0;
+            scaleY = 1.0;
+            if (source != null && source.CompositionTarget != null)
+            {
+                double sx = source.CompositionTarget.TransformToDevice.M11;
+                double sy = source.CompositionTarget.TransformToDevice.M22;
+                if (!Double.IsNaN(sx) && !Double.IsInfinity(sx) && sx > 0.1 &&
+                    !Double.IsNaN(sy) && !Double.IsInfinity(sy) && sy > 0.1)
+                {
+                    scaleX = sx;
+                    scaleY = sy;
+                    return true;
+                }
+            }
+            if (window != IntPtr.Zero)
+            {
+                IntPtr monitor = MonitorFromWindow(window, 2);
+                if (TryGetMonitorDpiScale(monitor, out scaleX, out scaleY))
+                    return true;
+            }
+            IList<PhysicalMonitor> monitors = EnumerateMonitors();
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                if (monitors[i].IsPrimary)
+                {
+                    scaleX = monitors[i].ScaleX;
+                    scaleY = monitors[i].ScaleY;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal static IList<PhysicalMonitor> EnumerateMonitors()
+        {
+            List<PhysicalMonitor> list = new List<PhysicalMonitor>();
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr data)
+            {
+                MonitorInfo info = new MonitorInfo();
+                info.Size = Marshal.SizeOf(typeof(MonitorInfo));
+                if (!GetMonitorInfo(monitor, ref info)) return true;
+                Rect bounds = RectOf(info.Monitor);
+                Rect work = RectOf(info.Work);
+                if (bounds.IsEmpty) return true;
+                if (work.IsEmpty) work = bounds;
+                double sx, sy;
+                TryGetMonitorDpiScale(monitor, out sx, out sy);
+                list.Add(new PhysicalMonitor(info.Device ?? "", bounds, work, (info.Flags & 1) != 0, sx, sy));
+                return true;
+            }, IntPtr.Zero);
+            if (list.Count > 1)
+            {
+                int primaryIndex = list.FindIndex(delegate(PhysicalMonitor item) { return item.IsPrimary; });
+                if (primaryIndex > 0)
+                {
+                    PhysicalMonitor primary = list[primaryIndex];
+                    list.RemoveAt(primaryIndex);
+                    list.Insert(0, primary);
+                }
+            }
+            return list;
         }
 
         private static bool UpdateOwnExStyle(IntPtr ownWindow, long addMask, long removeMask)

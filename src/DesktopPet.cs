@@ -385,7 +385,6 @@ namespace RainbowDashDesktop
         internal const double StageMarginTop = 2;
         internal const double StageMarginBottom = 6;
         internal const double NormalHeight = StageHeight + StageMarginTop + StageMarginBottom;
-        private const int GwlExStyle = -20;
         private const int WmMouseActivate = 0x0021;
         private const int WmDisplayChange = 0x007E;
         private readonly string[] states = { "idle", "received", "working", "interrupted", "completed", "waiting", "error" };
@@ -801,7 +800,8 @@ namespace RainbowDashDesktop
             { Left = settings.Left; Top = settings.Top; }
             else
             {
-                Rect area = SystemParameters.WorkArea;
+                IList<EdgeMonitor> initialMonitors = GetEdgeMonitors();
+                Rect area = initialMonitors.Count > 0 && !initialMonitors[0].WorkArea.IsEmpty ? initialMonitors[0].WorkArea : SystemParameters.WorkArea;
                 Left = area.Right - ActualWidth - 22;
                 Top = area.Bottom - ActualHeight - 24;
             }
@@ -858,8 +858,7 @@ namespace RainbowDashDesktop
         private void WindowSourceInitialized(object sender, EventArgs e)
         {
             IntPtr handle = new WindowInteropHelper(this).Handle;
-            int style = GetWindowLong(handle, GwlExStyle);
-            SetWindowLong(handle, GwlExStyle, style | 0x00000080 | 0x08000000);
+            DesktopInterop.ApplyPetWindowStyles(handle);
             HwndSource source = HwndSource.FromHwnd(handle);
             if (source != null)
             {
@@ -882,7 +881,10 @@ namespace RainbowDashDesktop
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     CancelPatrol(interactionClock.ElapsedMilliseconds, false);
-                    if (IsDocked) RefreshDockGeometry(); else ClampToScreen();
+                    if (IsDocked) RefreshDockGeometry();
+                    else if (!drag.IsDragging) ClampToScreen();
+                    SyncRainbowFxPlacement();
+                    SyncMane5VisitPlacement();
                 }));
             return IntPtr.Zero;
         }
@@ -964,9 +966,7 @@ namespace RainbowDashDesktop
             if (snapshot.QuotaStatus == "retrying")
             {
                 if (snapshot.QuotaLastFailure == "auth-required") return "额度需要登录 · 请检查 ChatGPT / Codex 登录状态";
-                return snapshot.QuotaUpdatedUtc.HasValue
-                    ? "额度刷新暂时失败 · 保留最近记录，自动重试中"
-                    : "额度刷新暂时失败 · 自动重试中";
+                return "额度刷新暂时失败 · 保留最近记录，自动重试中";
             }
             if (snapshot.QuotaStatus == "unavailable")
             {
@@ -2562,17 +2562,25 @@ namespace RainbowDashDesktop
 
         private IList<EdgeMonitor> GetEdgeMonitors()
         {
-            double sx = 1, sy = 1;
-            PresentationSource source = PresentationSource.FromVisual(this);
-            if (source != null && source.CompositionTarget != null)
-            { sx = source.CompositionTarget.TransformToDevice.M11; sy = source.CompositionTarget.TransformToDevice.M22; }
+            double sx, sy;
+            DesktopInterop.TryGetWindowDpiScale(new WindowInteropHelper(this).Handle, PresentationSource.FromVisual(this), out sx, out sy);
+            IList<PhysicalMonitor> physicalMonitors = DesktopInterop.EnumerateMonitors();
             List<EdgeMonitor> result = new List<EdgeMonitor>();
+            if (physicalMonitors.Count > 0)
+            {
+                for (int i = 0; i < physicalMonitors.Count; i++)
+                {
+                    PhysicalMonitor monitor = physicalMonitors[i];
+                    result.Add(EdgeDockGeometry.ToWindowDips(monitor.Id, monitor.Bounds, monitor.WorkArea, sx, sy));
+                }
+                return result;
+            }
             foreach (Forms.Screen screen in Forms.Screen.AllScreens)
             {
                 Drawing.Rectangle b = screen.Bounds, w = screen.WorkingArea;
-                result.Add(new EdgeMonitor(screen.DeviceName,
-                    new Rect(b.Left / sx, b.Top / sy, b.Width / sx, b.Height / sy),
-                    new Rect(w.Left / sx, w.Top / sy, w.Width / sx, w.Height / sy)));
+                result.Add(EdgeDockGeometry.ToWindowDips(screen.DeviceName,
+                    new Rect(b.Left, b.Top, b.Width, b.Height),
+                    new Rect(w.Left, w.Top, w.Width, w.Height), sx, sy));
             }
             return result;
         }
@@ -2865,15 +2873,23 @@ namespace RainbowDashDesktop
         {
             if (IsDocked) { RefreshDockGeometry(); return; }
             if (Double.IsNaN(Left) || Double.IsNaN(Top)) return;
-            double sx = 1, sy = 1;
-            HwndSource source = PresentationSource.FromVisual(this) as HwndSource;
-            if (source != null && source.CompositionTarget != null)
-            { sx = source.CompositionTarget.TransformToDevice.M11; sy = source.CompositionTarget.TransformToDevice.M22; }
-            Drawing.Point center = new Drawing.Point((int)((Left + ActualWidth / 2) * sx), (int)((Top + ActualHeight / 2) * sy));
+            double width = ActualWidth > 0 ? ActualWidth : (Width > 0 ? Width : BaseWidth * settings.Scale);
+            double height = ActualHeight > 0 ? ActualHeight : (Height > 0 ? Height : NormalHeight * settings.Scale);
+            IList<EdgeMonitor> monitors = GetEdgeMonitors();
+            if (monitors.Count > 0)
+            {
+                Rect clamped = EdgeDockGeometry.ClampWindowToMonitors(new Rect(Left, Top, width, height), monitors);
+                Left = clamped.Left;
+                Top = clamped.Top;
+                return;
+            }
+            double sx, sy;
+            DesktopInterop.TryGetWindowDpiScale(new WindowInteropHelper(this).Handle, PresentationSource.FromVisual(this), out sx, out sy);
+            Drawing.Point center = new Drawing.Point((int)((Left + width / 2) * sx), (int)((Top + height / 2) * sy));
             Drawing.Rectangle work = Forms.Screen.FromPoint(center).WorkingArea;
             double left = work.Left / sx, top = work.Top / sy, right = work.Right / sx, bottom = work.Bottom / sy;
-            Left = Math.Max(left, Math.Min(Left, Math.Max(left, right - ActualWidth)));
-            Top = Math.Max(top, Math.Min(Top, Math.Max(top, bottom - ActualHeight)));
+            Left = Math.Max(left, Math.Min(Left, Math.Max(left, right - width)));
+            Top = Math.Max(top, Math.Min(Top, Math.Max(top, bottom - height)));
         }
 
         private void SavePreview(string path)
@@ -3203,8 +3219,6 @@ namespace RainbowDashDesktop
         internal static string FormatLocal(DateTime value)
         { return ToUtc(value).ToLocalTime().ToString("MM月dd日 HH:mm", CultureInfo.InvariantCulture); }
 
-        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
-        [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     }
 

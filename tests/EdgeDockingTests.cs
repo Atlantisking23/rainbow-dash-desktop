@@ -145,6 +145,20 @@ internal static class EdgeDockingTests
             Check(Close(expanded.Right, 1908) && main.WorkArea.Contains(expanded), "A right dock unfolds leftward onto the screen.");
             Check(EdgeDockGeometry.UndockBounds(null, new Size(304, 304), one).IsEmpty,
                 "An absent dock target cannot generate an offscreen expansion.");
+            EdgeMonitor scaledMain = EdgeDockGeometry.ToWindowDips("main", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1020), 1.5, 1.5);
+            EdgeMonitor scaledSecond = EdgeDockGeometry.ToWindowDips("second", new Rect(1920, 0, 1920, 1080), new Rect(1920, 0, 1920, 1040), 1.5, 1.5);
+            Check(At(scaledMain.Bounds, 0, 0, 1280, 720) && At(scaledSecond.Bounds, 1280, 0, 1280, 720) &&
+                Close(scaledMain.Bounds.Right, scaledSecond.Bounds.Left),
+                "Physical multi-monitor bounds convert cleanly to contiguous window DIPs at 150% DPI.");
+            List<EdgeMonitor> scaledDual = new List<EdgeMonitor> { scaledMain, scaledSecond };
+            Rect clampedOffscreen = EdgeDockGeometry.ClampWindowToMonitors(new Rect(3600, 900, 304, 242), scaledDual);
+            Check(scaledSecond.WorkArea.Contains(clampedOffscreen) && Close(clampedOffscreen.Right, scaledSecond.WorkArea.Right),
+                "An offscreen saved window position clamps safely onto the nearest surviving monitor work area.");
+            Rect clampedNegative = EdgeDockGeometry.ClampWindowToMonitors(new Rect(-2200, 200, 304, 242), remaining);
+            Check(remaining[0].WorkArea.Contains(clampedNegative) && Close(clampedNegative.Left, remaining[0].WorkArea.Left),
+                "Negative-origin multi-monitor setups clamp inside the left monitor without jumping back to primary.");
+            EdgeMonitor badScale = EdgeDockGeometry.ToWindowDips("safe", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), Double.NaN, 0);
+            Check(At(badScale.Bounds, 0, 0, 1920, 1080), "Invalid DPI scale values safely fall back to 1.0.");
             Check(EdgeDockGeometry.InwardDistance(DockEdge.Left, new Point(0, 0), new Point(64, 100)) == 64 &&
                 EdgeDockGeometry.InwardDistance(DockEdge.Right, new Point(100, 0), new Point(36, 100)) == 64,
                 "Horizontal inward dragging uses the signed edge normal and its sixty-four DIP threshold.");

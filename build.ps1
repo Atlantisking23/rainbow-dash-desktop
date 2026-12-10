@@ -17,6 +17,8 @@ $taskArguments = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+'
 $taskArguments += $taskReferences | ForEach-Object { '/reference:' + $_ }
 $taskIcon = Join-Path $taskRoot 'assets\rainbow.ico'
 if (Test-Path -LiteralPath $taskIcon) { $taskArguments += '/win32icon:' + $taskIcon }
+$taskManifest = Join-Path $taskRoot 'RainbowDash.manifest'
+if (Test-Path -LiteralPath $taskManifest) { $taskArguments += '/win32manifest:' + $taskManifest }
 $taskArguments += Get-ChildItem -LiteralPath (Join-Path $taskRoot 'src') -Filter '*.cs' | ForEach-Object { $_.FullName }
 & $taskCompiler @taskArguments
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }

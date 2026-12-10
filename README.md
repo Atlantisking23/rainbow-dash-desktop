@@ -86,10 +86,17 @@ DeepSeek Harness 加入后，云宝能跟随本机 Codex、Gemini（Antigravity�
 
 ## 构建与运行
 
-需要 Windows 10 或 11，以及 .NET Framework C# 编译器和 WPF 组件。下载或克隆仓库后，在仓库根目录打开 PowerShell。
+需要 Windows 10 或 11，以及 .NET Framework 4.7.2 及以上的 C# 编译器和 WPF 组件。下载或克隆仓库后，在仓库根目录直接双击 `build.bat`，或在 PowerShell 中执行以下命令，避免被 Windows 默认脚本策略或 ZIP 下载标记拦截。
 
 ```powershell
-.\build.ps1
+.\build.bat
+.\RainbowDash.exe
+```
+
+也可以直接通过 PowerShell 绕过策略运行构建脚本：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 .\RainbowDash.exe
 ```
 
@@ -119,7 +126,7 @@ DeepSeek Harness 加入后，云宝能跟随本机 Codex、Gemini（Antigravity�
 
 三种来源都可触发完工庆祝、连续受挫时的安抚和长任务探班。三种来源各完成至少一次任务，可解锁「三擎全能王」。陪伴战报和偏好设置保存在本机的 `%LOCALAPPDATA%\RainbowDashDesktop`。
 
-实时额度刷新需要登录本机的官方 Codex CLI。暂时查询失败时，云宝会尝试沿用仍有效的本机额度记录，缺少有效记录时显示「未知」。登录自启、边缘停靠和额度故障处理见 [使用说明](docs/使用说明.md)。
+实时额度刷新需要登录本机的官方 Codex CLI。未安装 Codex 的电脑仍可正常使用桌宠陪伴和互动，额度详情会提示未检测到本机官方 Codex。暂时查询失败时，云宝会尝试沿用仍有效的本机额度记录，缺少有效记录时显示「未知」。登录自启、边缘停靠和额度故障处理见 [使用说明](docs/使用说明.md)。
 
 ## 开发与素材
 

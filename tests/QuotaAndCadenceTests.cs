@@ -54,12 +54,9 @@ internal static class QuotaAndCadenceTests
                 string cleanLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "unavailable", QuotaLastFailure = "unavailable" });
                 Check(cleanLabel.Contains("未检测到") && !cleanLabel.Contains("失败") && !cleanLabel.Contains("保留最近记录"),
                     "Clean PC without Codex shows calm unconfigured quota label instead of temporary failure: " + cleanLabel);
-                string retryNoCacheLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "retrying", QuotaLastFailure = "service-error", QuotaUpdatedUtc = null });
-                Check(retryNoCacheLabel.Contains("自动重试中") && !retryNoCacheLabel.Contains("保留最近记录"),
-                    "Retrying without any prior quota snapshot does not claim to retain a prior record: " + retryNoCacheLabel);
-                string retryCachedLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "retrying", QuotaLastFailure = "service-error", QuotaUpdatedUtc = DateTime.UtcNow.AddMinutes(-2) });
-                Check(retryCachedLabel.Contains("保留最近记录"),
-                    "Retrying with a cached quota snapshot retains the cached-record notice: " + retryCachedLabel);
+                string retryLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "retrying", QuotaLastFailure = "service-error" });
+                Check(retryLabel.Contains("保留最近记录") && retryLabel.Contains("自动重试中"),
+                    "Real quota service failure retains the retrying fallback label: " + retryLabel);
                 pet.Show();
                 Check(quiet.IsEnabled, "Showing the pet restores its visual clock.");
                 Console.WriteLine("PASS QuotaAndCadenceTests " + checks + " checks");

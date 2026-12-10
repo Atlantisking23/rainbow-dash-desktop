@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -282,9 +283,10 @@ namespace RainbowDashDesktop
         private bool ChooseMane5ApproachSide()
         {
             Rect pet = CurrentPetBounds();
-            Rect work = SystemParameters.WorkArea;
+            IList<EdgeMonitor> monitors = GetEdgeMonitors();
+            Rect work = monitors.Count > 0 && !monitors[0].WorkArea.IsEmpty ? monitors[0].WorkArea : SystemParameters.WorkArea;
             Point center = new Point(pet.Left + pet.Width * 0.5, pet.Top + pet.Height * 0.5);
-            foreach (EdgeMonitor mon in GetEdgeMonitors())
+            foreach (EdgeMonitor mon in monitors)
             {
                 if (mon.Bounds.Contains(center))
                 {

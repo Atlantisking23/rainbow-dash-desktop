@@ -135,6 +135,39 @@ namespace RainbowDashDesktop
             return new Rect(x, y, normalSize.Width, normalSize.Height);
         }
 
+        public static EdgeMonitor ToWindowDips(string id, Rect physicalBounds, Rect physicalWorkArea, double scaleX, double scaleY)
+        {
+            double sx = Finite(scaleX) && scaleX > 0.1 ? scaleX : 1.0;
+            double sy = Finite(scaleY) && scaleY > 0.1 ? scaleY : 1.0;
+            Rect bounds = ScaleRect(physicalBounds, 1.0 / sx, 1.0 / sy);
+            Rect work = ScaleRect(physicalWorkArea, 1.0 / sx, 1.0 / sy);
+            return new EdgeMonitor(id, bounds, work);
+        }
+
+        public static Rect ClampWindowToMonitors(Rect window, IList<EdgeMonitor> monitors)
+        {
+            if (!Valid(window) || monitors == null || monitors.Count == 0) return window;
+            Point center = new Point(window.Left + window.Width / 2, window.Top + window.Height / 2);
+            EdgeMonitor chosen = null;
+            foreach (EdgeMonitor monitor in monitors)
+            {
+                if (monitor != null && Valid(monitor.Bounds) && monitor.Bounds.Contains(center))
+                { chosen = monitor; break; }
+            }
+            if (chosen == null) chosen = FindMonitor("", monitors, center);
+            Rect work;
+            if (chosen == null || !TryWorkArea(chosen, out work)) return window;
+            double left = Clamp(window.Left, work.Left, Math.Max(work.Left, work.Right - window.Width));
+            double top = Clamp(window.Top, work.Top, Math.Max(work.Top, work.Bottom - window.Height));
+            return new Rect(left, top, window.Width, window.Height);
+        }
+
+        private static Rect ScaleRect(Rect rect, double factorX, double factorY)
+        {
+            if (!Valid(rect)) return Rect.Empty;
+            return new Rect(rect.X * factorX, rect.Y * factorY, rect.Width * factorX, rect.Height * factorY);
+        }
+
         public static double InwardDistance(DockEdge edge, Point press, Point current)
         {
             if (!Finite(press.X) || !Finite(press.Y) || !Finite(current.X) || !Finite(current.Y)) return 0;
