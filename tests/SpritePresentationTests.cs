@@ -212,6 +212,58 @@ internal static class SpritePresentationTests
         playback.SetQuietOverlay(true, 5100); playback.Request("received", 5110, false);
         Check(playback.VisualState == "received" && playback.Sample(5110, false) == 0, "A real task still preempts an overlaid quiet cadence immediately.");
         WeightedEdgeTests();
+        ResiliencePureTests();
+    }
+
+    private static void ResiliencePureTests()
+    {
+        // 1. ResolveAssetsDirectory discovers assets in exeDir, currentDir, and parent folders, while respecting explicit overrides.
+        string tmpRoot = Path.Combine(Path.GetTempPath(), "rd_assets_resolve_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string parentAssets = Path.Combine(tmpRoot, "assets");
+            Directory.CreateDirectory(Path.Combine(parentAssets, "rest", "awake-idle"));
+            File.WriteAllBytes(Path.Combine(parentAssets, "rest", "awake-idle", "000.png"), new byte[] { 1, 2, 3, 4 });
+            string nestedBin = Path.Combine(tmpRoot, "bin", "release");
+            Directory.CreateDirectory(nestedBin);
+            string emptyDir = Path.Combine(tmpRoot, "empty");
+            Directory.CreateDirectory(emptyDir);
+
+            string resolvedFromNested = PetWindow.ResolveAssetsDirectory(null, nestedBin, emptyDir);
+            Check(String.Equals(Path.GetFullPath(resolvedFromNested), Path.GetFullPath(parentAssets), StringComparison.OrdinalIgnoreCase),
+                "ResolveAssetsDirectory locates parent assets folder when exe is moved into a subfolder.");
+
+            string resolvedFromCwd = PetWindow.ResolveAssetsDirectory(null, emptyDir, tmpRoot);
+            Check(String.Equals(Path.GetFullPath(resolvedFromCwd), Path.GetFullPath(parentAssets), StringComparison.OrdinalIgnoreCase),
+                "ResolveAssetsDirectory locates working-directory assets when exe directory lacks assets.");
+
+            string explicitOverride = Path.Combine(tmpRoot, "custom-override");
+            string resolvedOverride = PetWindow.ResolveAssetsDirectory(explicitOverride, tmpRoot, tmpRoot);
+            Check(String.Equals(resolvedOverride, explicitOverride, StringComparison.OrdinalIgnoreCase),
+                "ResolveAssetsDirectory respects explicit --assets-dir overrides.");
+
+            // 2. CPU fallback rasterizer always yields an exact 448x400 Pbgra32 canvas with preserved opaque pixels.
+            byte[] srcPx = new byte[512 * 512 * 4];
+            for (int y = 120; y < 380; y++) for (int x = 140; x < 360; x++)
+            {
+                int i = (y * 512 + x) * 4;
+                srcPx[i] = 250; srcPx[i + 1] = 200; srcPx[i + 2] = 120; srcPx[i + 3] = 255;
+            }
+            BitmapSource srcBmp = BitmapSource.Create(512, 512, 96, 96, PixelFormats.Pbgra32, null, srcPx, 512 * 4);
+            srcBmp.Freeze();
+            BitmapSource cpuCanvas = SpriteAppearance.RenderCanvasCpu(srcBmp, new AppearanceProfile(), true);
+            Check(cpuCanvas != null && cpuCanvas.PixelWidth == SpriteAppearance.CanvasWidth && cpuCanvas.PixelHeight == SpriteAppearance.CanvasHeight,
+                "CPU sprite fallback produces exact 448x400 presentation canvas.");
+            byte[] checkPx = new byte[SpriteAppearance.CanvasWidth * SpriteAppearance.CanvasHeight * 4];
+            cpuCanvas.CopyPixels(checkPx, SpriteAppearance.CanvasWidth * 4, 0);
+            int opaque = 0;
+            for (int i = 3; i < checkPx.Length; i += 4) if (checkPx[i] > 200) opaque++;
+            Check(opaque > 20000, "CPU sprite fallback preserves opaque character pixels when RenderTargetBitmap is unavailable.");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true); } catch { }
+        }
     }
 
     [STAThread]
@@ -261,6 +313,52 @@ internal static class SpritePresentationTests
                 }
                 Check(body && !(bool)Call(window, "IsInteractiveAt", new Point(1, 1)), "Body interaction and transparent-corner pass-through both survive the single-image renderer.");
                 EdgeGeometryTests(window);
+
+                // Transform sanitization: poisoned NaN / Infinity / runaway transforms self-heal instead of vanishing spriteImage.
+                ((TranslateTransform)Field(window, "attitudeTranslate")).X = Double.NaN;
+                ((TranslateTransform)Field(window, "attitudeTranslate")).Y = Double.PositiveInfinity;
+                ((RotateTransform)Field(window, "sprintRotate")).Angle = Double.NaN;
+                ((TranslateTransform)Field(window, "mane5RdTranslate")).Y = -9999.0;
+                Call(window, "PresentSprite", now + 1100);
+                Check(image.Visibility == Visibility.Visible && image.Opacity == 1 &&
+                    ((TranslateTransform)Field(window, "attitudeTranslate")).X == 0 &&
+                    ((TranslateTransform)Field(window, "attitudeTranslate")).Y == 0 &&
+                    ((RotateTransform)Field(window, "sprintRotate")).Angle == 0 &&
+                    ((TranslateTransform)Field(window, "mane5RdTranslate")).Y == 0,
+                    "Corrupted NaN/Infinity/offscreen sprite transforms self-heal so Rainbow Dash never vanishes.");
+
+                // Missing-assets diagnostic banner: empty assets dir shows high-contrast missingArtBanner rather than staying silently invisible.
+                string emptyDir = Path.Combine(Path.GetTempPath(), "rd_empty_assets_ui_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(emptyDir);
+                try
+                {
+                    PetWindow emptyWin = new PetWindow(new string[] { "--demo", "--smoke-test", "--preview-state", "idle", "--assets-dir", emptyDir }, null);
+                    Call(emptyWin, "PresentSprite", 1000L);
+                    Border banner = (Border)Field(emptyWin, "missingArtBanner");
+                    Image emptySprite = (Image)Field(emptyWin, "spriteImage");
+                    Check(emptySprite.Visibility == Visibility.Collapsed && banner.Visibility == Visibility.Visible,
+                        "Missing assets visibly displays missingArtBanner instead of silently rendering an empty shadow.");
+                }
+                finally { try { Directory.Delete(emptyDir, true); } catch { } }
+
+                // Partial-assets fallback: if rest/awake-idle is missing while frames/idle exists, spriteImage falls back to idle clip instead of hiding.
+                string partialDir = Path.Combine(Path.GetTempPath(), "rd_partial_assets_ui_" + Guid.NewGuid().ToString("N"));
+                string idleFramesSrc = Path.Combine(args[0], "frames", "idle");
+                string idleFramesDst = Path.Combine(partialDir, "frames", "idle");
+                Directory.CreateDirectory(idleFramesDst);
+                try
+                {
+                    foreach (string f in Directory.GetFiles(idleFramesSrc, "*.png"))
+                        File.Copy(f, Path.Combine(idleFramesDst, Path.GetFileName(f)), true);
+                    PetWindow partialWin = new PetWindow(new string[] { "--demo", "--smoke-test", "--preview-state", "idle", "--assets-dir", partialDir }, null);
+                    Call(partialWin, "PresentSprite", 1000L);
+                    Image partialSprite = (Image)Field(partialWin, "spriteImage");
+                    Border partialBanner = (Border)Field(partialWin, "missingArtBanner");
+                    Check(partialSprite.Visibility == Visibility.Visible && partialSprite.Source != null && partialBanner.Visibility == Visibility.Collapsed,
+                        "Missing rest/awake-idle gracefully falls back to clips[idle] so Rainbow Dash remains visible.");
+                }
+                finally { try { Directory.Delete(partialDir, true); } catch { } }
+
                 Check(Field(window, "monitor") == null && (File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null) == settingsBefore,
                     "Rendering verification starts no account worker and changes no user settings.");
                 Console.WriteLine("PASS SpritePresentationTests " + checks + " checks"); result = 0;

@@ -402,6 +402,7 @@ namespace RainbowDashDesktop
         private readonly string previewPath;
         private readonly string previewState;
         private readonly string assetDirectoryOverride;
+        private readonly string resolvedAssetsDirectory;
         private readonly UiSettings settings;
         private readonly Grid root;
         private readonly StackPanel normalStack;
@@ -489,7 +490,9 @@ namespace RainbowDashDesktop
         private readonly Image pony;
         private readonly Image previousPony;
         private readonly Grid petStage;
+        private readonly Border missingArtBanner;
         private readonly TextBlock missingArt;
+        private bool loggedSpritePresentFailure;
         private readonly Border statusPill;
         private readonly TextBlock statusDot;
         private readonly TextBlock statusText;
@@ -611,8 +614,12 @@ namespace RainbowDashDesktop
             UseLayoutRounding = true;
             SnapsToDevicePixels = true;
 
+            resolvedAssetsDirectory = ResolveAssetsDirectory(
+                assetDirectoryOverride,
+                System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),
+                Environment.CurrentDirectory);
             LoadClips();
-            string assets = assetDirectoryOverride ?? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "assets");
+            string assets = resolvedAssetsDirectory;
             edgeArt = new EdgeArt(assets);
             enhancedArt = new EnhancedArt(assets);
             spriteAppearance = new SpriteAppearance(assets);
@@ -690,11 +697,27 @@ namespace RainbowDashDesktop
             stage.Children.Add(spriteImage);
             missingArt = new TextBlock
             {
-                Text = "未找到动画资源", Foreground = Brush("#FFDFE8F4"), FontSize = 13,
+                Text = "未找到动画资源 (assets)\n请将 assets 文件夹与程序放同一目录",
+                Foreground = Brush("#FFF1F6FF"), FontSize = 11, FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center, LineHeight = 17,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed
             };
-            stage.Children.Add(missingArt);
+            missingArtBanner = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = Brush("#F01B2437"),
+                BorderBrush = Brush("#886DD6FF"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 8, 12, 8),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16, 0, 16, 20),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                Child = missingArt
+            };
+            stage.Children.Add(missingArtBanner);
 
             statusPill = new Border
             {
@@ -1012,7 +1035,7 @@ namespace RainbowDashDesktop
             AnimationClip clip;
             if (clips.TryGetValue(state, out clip) && clip.Frames.Count > 0)
             {
-                pony.Visibility = Visibility.Visible; missingArt.Visibility = Visibility.Collapsed;
+                pony.Visibility = Visibility.Visible; SetMissingArtVisible(false);
                 double factor = clip.HighQuality ? Math.Min(224.0 / clip.Width, 200.0 / clip.Height) : clip.Height > 106 ? 1.6 : 2.0;
                 pony.Width = Math.Round(clip.Width * factor); pony.Height = Math.Round(clip.Height * factor);
                 RenderOptions.SetBitmapScalingMode(pony, clip.HighQuality ? BitmapScalingMode.HighQuality : BitmapScalingMode.NearestNeighbor);
@@ -1021,7 +1044,7 @@ namespace RainbowDashDesktop
                 SetPonyFacing(state, clip);
             }
             else
-            { pony.Visibility = Visibility.Collapsed; missingArt.Visibility = Visibility.Visible; }
+            { pony.Visibility = Visibility.Collapsed; SetMissingArtVisible(true); }
         }
 
         private void AdvanceAnimation()
@@ -1247,14 +1270,107 @@ namespace RainbowDashDesktop
             pony.Opacity = 0; previousPony.Visibility = Visibility.Collapsed;
             if (rest.Stage != RestStage.Awake || preview)
             { enhancedPony.Visibility = Visibility.Collapsed; enhancedPony.Opacity = 0; }
-            missingArt.Visibility = Visibility.Collapsed;
+            SetMissingArtVisible(false);
             }
             finally { PresentSprite(now); }
+        }
+
+        private void SetMissingArtVisible(bool visible)
+        {
+            Visibility vis = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (missingArt != null && missingArt.Visibility != vis) missingArt.Visibility = vis;
+            if (missingArtBanner != null && missingArtBanner.Visibility != vis) missingArtBanner.Visibility = vis;
+        }
+
+        internal static string ResolveAssetsDirectory(string overrideDir, string exeDir, string currentDir)
+        {
+            if (!String.IsNullOrWhiteSpace(overrideDir)) return overrideDir;
+            List<string> candidates = new List<string>();
+            AddAssetsCandidates(candidates, exeDir, 3);
+            AddAssetsCandidates(candidates, currentDir, 2);
+            for (int i = 0; i < candidates.Count; i++)
+                if (HasAnyPetAssets(candidates[i])) return candidates[i];
+            return System.IO.Path.Combine(exeDir ?? currentDir ?? "", "assets");
+        }
+
+        private static void AddAssetsCandidates(List<string> candidates, string startDir, int maxParentLevels)
+        {
+            if (String.IsNullOrWhiteSpace(startDir)) return;
+            try
+            {
+                string dir = System.IO.Path.GetFullPath(startDir);
+                for (int level = 0; level <= maxParentLevels && !String.IsNullOrEmpty(dir); level++)
+                {
+                    string candidate = System.IO.Path.Combine(dir, "assets");
+                    if (!candidates.Contains(candidate)) candidates.Add(candidate);
+                    DirectoryInfo parent = Directory.GetParent(dir);
+                    dir = parent != null ? parent.FullName : null;
+                }
+            }
+            catch { }
+        }
+
+        private static bool HasAnyPetAssets(string dir)
+        {
+            if (String.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
+            return File.Exists(System.IO.Path.Combine(dir, "rest", "awake-idle", "000.png")) ||
+                File.Exists(System.IO.Path.Combine(dir, "frames", "idle", "000.png")) ||
+                File.Exists(System.IO.Path.Combine(dir, "idle.gif")) ||
+                File.Exists(System.IO.Path.Combine(dir, "manifest.json"));
+        }
+
+        private static double FiniteOrZero(double value, double maxAbs)
+        {
+            if (Double.IsNaN(value) || Double.IsInfinity(value) || Math.Abs(value) > maxAbs) return 0.0;
+            return value;
+        }
+
+        private void SanitizeSpriteTransforms()
+        {
+            if (spriteTransformGroup != null && !Object.ReferenceEquals(spriteImage.RenderTransform, spriteTransformGroup))
+                spriteImage.RenderTransform = spriteTransformGroup;
+            if (sprintRotate != null)
+            {
+                double safeAngle = FiniteOrZero(sprintRotate.Angle, 90.0);
+                if (sprintRotate.Angle != safeAngle) sprintRotate.Angle = safeAngle;
+            }
+            if (patrolLift != null)
+            {
+                double safeLift = FiniteOrZero(patrolLift.Y, 240.0);
+                if (patrolLift.Y != safeLift)
+                {
+                    patrolLift.BeginAnimation(TranslateTransform.YProperty, null);
+                    patrolLift.Y = safeLift;
+                }
+            }
+            if (attitudeTranslate != null)
+            {
+                double sx = FiniteOrZero(attitudeTranslate.X, 120.0);
+                double sy = FiniteOrZero(attitudeTranslate.Y, 120.0);
+                if (attitudeTranslate.X != sx) attitudeTranslate.X = sx;
+                if (attitudeTranslate.Y != sy) attitudeTranslate.Y = sy;
+            }
+            if (mane5RdTranslate != null)
+            {
+                if (!Mane5VisitVisualActive)
+                {
+                    if (mane5RdTranslate.X != 0) mane5RdTranslate.X = 0;
+                    if (mane5RdTranslate.Y != 0) mane5RdTranslate.Y = 0;
+                }
+                else
+                {
+                    double mx = FiniteOrZero(mane5RdTranslate.X, 180.0);
+                    double my = FiniteOrZero(mane5RdTranslate.Y, 180.0);
+                    if (mane5RdTranslate.X != mx) mane5RdTranslate.X = mx;
+                    if (mane5RdTranslate.Y != my) mane5RdTranslate.Y = my;
+                }
+            }
         }
 
         private void PresentSprite(long now)
         {
             if (batchingSpritePresentation || spriteImage == null || spriteAppearance == null) return;
+            if (!IsDocked && dockLeaving) dockLeaving = false;
             if (IsDocked || dockLeaving)
             { spriteImage.Visibility = Visibility.Collapsed; PresentEdgeSprite(); return; }
 
@@ -1316,12 +1432,44 @@ namespace RainbowDashDesktop
             { source = clip.Frames[index]; family = "state:" + playback.VisualState; mirror = clip.MirrorHorizontal; }
 
             if (ReducedMotionActive) ApplyReducedMotionPose(ref source, ref family);
-            if (source == null) { spriteImage.Visibility = Visibility.Collapsed; return; }
-            BitmapSource prepared = spriteAppearance.Prepare(source, family, mirror);
-            spritePresenter.Present(prepared, family, now, drag.IsDragging || ReducedMotionActive, softenCels);
-            spriteImage.Source = spritePresenter.Output;
+            if (source == null)
+            {
+                BitmapSource fallbackAwake = restArt != null ? restArt.Get("awake-idle", 0) : null;
+                if (fallbackAwake != null)
+                { source = fallbackAwake; family = "rest:awake-idle"; mirror = true; softenCels = false; }
+                else if (clips.TryGetValue("idle", out clip) && clip.Frames.Count > 0)
+                { source = clip.Frames[0]; family = "state:idle"; mirror = clip.MirrorHorizontal; softenCels = false; }
+                else
+                {
+                    foreach (KeyValuePair<string, AnimationClip> pair in clips)
+                    {
+                        if (pair.Value != null && pair.Value.Frames.Count > 0)
+                        { source = pair.Value.Frames[0]; family = "state:" + pair.Key; mirror = pair.Value.MirrorHorizontal; softenCels = false; break; }
+                    }
+                }
+            }
+            if (source == null)
+            {
+                spriteImage.Visibility = Visibility.Collapsed;
+                SetMissingArtVisible(true);
+                return;
+            }
+            SanitizeSpriteTransforms();
+            try
+            {
+                BitmapSource prepared = spriteAppearance.Prepare(source, family, mirror);
+                spritePresenter.Present(prepared, family, now, drag.IsDragging || ReducedMotionActive, softenCels);
+                spriteImage.Source = spritePresenter.Output ?? prepared ?? source;
+            }
+            catch (Exception ex)
+            {
+                if (App.IsFatalRenderFailure(ex)) throw;
+                if (!loggedSpritePresentFailure)
+                { loggedSpritePresentFailure = true; App.Log("SpritePresent", ex); }
+                spriteImage.Source = source;
+            }
             spriteImage.Opacity = 1; spriteImage.Visibility = Visibility.Visible;
-            missingArt.Visibility = Visibility.Collapsed;
+            SetMissingArtVisible(false);
             RememberPetTouchPose(family, mirror);
         }
 
@@ -1440,7 +1588,12 @@ namespace RainbowDashDesktop
                 // Hover feedback expires smoothly between the one-second metadata polls.
                 if (lastSnapshot != null) UpdateStatusText(lastSnapshot);
                 }
-                finally { batchingSpritePresentation = false; PresentSprite(now); UpdateRenderCadence(); }
+                finally
+                {
+                    batchingSpritePresentation = false;
+                    try { PresentSprite(now); }
+                    finally { UpdateRenderCadence(); }
+                }
             }
         }
 
@@ -2773,7 +2926,10 @@ namespace RainbowDashDesktop
 
         private void LoadClips()
         {
-            string assets = assetDirectoryOverride ?? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "assets");
+            string assets = resolvedAssetsDirectory ?? ResolveAssetsDirectory(
+                assetDirectoryOverride,
+                System.IO.Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),
+                Environment.CurrentDirectory);
             IDictionary<string, object> manifest = null;
             try
             {

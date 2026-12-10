@@ -110,21 +110,7 @@ namespace RainbowDashDesktop
             }
             AppearanceProfile p = Profile(family);
             BitmapSource display = ColorizeCore(source, family);
-            double virtualHeight = 512.0 * source.PixelHeight / source.PixelWidth;
-            double virtualTop = 512 - virtualHeight;
-            double sx = (mirror ? -1 : 1) * p.Scale * PixelScale;
-            double tx = 24 + (p.AnchorX * (1 - p.Scale) + p.OffsetX + (mirror ? 512 * p.Scale : 0)) * PixelScale;
-            double ty = (p.AnchorY * (1 - p.Scale) + p.OffsetY) * PixelScale;
-            DrawingVisual visual = new DrawingVisual();
-            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
-            using (DrawingContext dc = visual.RenderOpen())
-            {
-                dc.PushTransform(new MatrixTransform(new Matrix(sx, 0, 0, p.Scale * PixelScale, tx, ty)));
-                dc.DrawImage(display, new Rect(0, virtualTop, 512, virtualHeight));
-                dc.Pop();
-            }
-            RenderTargetBitmap frame = new RenderTargetBitmap(CanvasWidth, CanvasHeight, 96, 96, PixelFormats.Pbgra32);
-            frame.Render(visual); frame.Freeze();
+            BitmapSource frame = RenderCanvasWithFallback(display, p, mirror);
             while (prepared.Count >= MaxPreparedFrames && preparedOrder.First != null)
             {
                 prepared.Remove(preparedOrder.First.Value);
@@ -133,6 +119,131 @@ namespace RainbowDashDesktop
             LinkedListNode<PreparedKey> node = preparedOrder.AddLast(key);
             prepared[key] = new PreparedEntry { Bitmap = frame, Node = node };
             return frame;
+        }
+
+        private static BitmapSource RenderCanvasWithFallback(BitmapSource display, AppearanceProfile p, bool mirror)
+        {
+            double scale = Double.IsNaN(p.Scale) || Double.IsInfinity(p.Scale) || p.Scale <= 0 ? 1.0 : p.Scale;
+            double virtualHeight = 512.0 * display.PixelHeight / Math.Max(1, display.PixelWidth);
+            double virtualTop = 512 - virtualHeight;
+            double sx = (mirror ? -1 : 1) * scale * PixelScale;
+            double sy = scale * PixelScale;
+            double tx = 24 + (p.AnchorX * (1 - scale) + p.OffsetX + (mirror ? 512 * scale : 0)) * PixelScale;
+            double ty = (p.AnchorY * (1 - scale) + p.OffsetY) * PixelScale;
+
+            try
+            {
+                DrawingVisual visual = new DrawingVisual();
+                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+                using (DrawingContext dc = visual.RenderOpen())
+                {
+                    dc.PushTransform(new MatrixTransform(new Matrix(sx, 0, 0, sy, tx, ty)));
+                    dc.DrawImage(display, new Rect(0, virtualTop, 512, virtualHeight));
+                    dc.Pop();
+                }
+                RenderTargetBitmap frame = new RenderTargetBitmap(CanvasWidth, CanvasHeight, 96, 96, PixelFormats.Pbgra32);
+                frame.Render(visual);
+                frame.Freeze();
+                if (HasOpaquePixels(frame) || !HasOpaquePixels(display))
+                    return frame;
+            }
+            catch (Exception ex)
+            {
+                if (App.IsFatalRenderFailure(ex)) throw;
+                App.Log("SpriteAppearance", ex);
+            }
+
+            return RenderCanvasCpu(display, p, mirror);
+        }
+
+        internal static BitmapSource RenderCanvasCpu(BitmapSource display, AppearanceProfile p, bool mirror)
+        {
+            double scale = p == null || Double.IsNaN(p.Scale) || Double.IsInfinity(p.Scale) || p.Scale <= 0 ? 1.0 : p.Scale;
+            double anchorX = p == null ? 256.0 : p.AnchorX;
+            double anchorY = p == null ? 480.0 : p.AnchorY;
+            double offsetX = p == null ? 0.0 : p.OffsetX;
+            double offsetY = p == null ? 0.0 : p.OffsetY;
+
+            FormatConvertedBitmap srcBgra = display.Format == PixelFormats.Pbgra32
+                ? null
+                : new FormatConvertedBitmap(display, PixelFormats.Pbgra32, null, 0);
+            BitmapSource src = srcBgra ?? display;
+            int sw = Math.Max(1, src.PixelWidth), sh = Math.Max(1, src.PixelHeight);
+            int srcStride = sw * 4;
+            byte[] srcPx = new byte[srcStride * sh];
+            src.CopyPixels(srcPx, srcStride, 0);
+
+            double virtualHeight = 512.0 * sh / sw;
+            double virtualTop = 512.0 - virtualHeight;
+            double sx = (mirror ? -1.0 : 1.0) * scale * PixelScale;
+            double sy = scale * PixelScale;
+            double tx = 24.0 + (anchorX * (1.0 - scale) + offsetX + (mirror ? 512.0 * scale : 0.0)) * PixelScale;
+            double ty = (anchorY * (1.0 - scale) + offsetY) * PixelScale;
+
+            int dstStride = CanvasWidth * 4;
+            byte[] dstPx = new byte[dstStride * CanvasHeight];
+            double invSx = 1.0 / sx;
+            double invSy = 1.0 / sy;
+            double vToSrcX = sw / 512.0;
+            double vToSrcY = sh / virtualHeight;
+
+            for (int y = 0; y < CanvasHeight; y++)
+            {
+                double vy = (y + 0.5 - ty) * invSy;
+                double srcYf = (vy - virtualTop) * vToSrcY - 0.5;
+                if (srcYf < -0.5 || srcYf > sh - 0.5) continue;
+                int y0 = Math.Max(0, Math.Min(sh - 1, (int)Math.Floor(srcYf)));
+                int y1 = Math.Min(sh - 1, y0 + 1);
+                double fy = Math.Max(0.0, Math.Min(1.0, srcYf - y0));
+                int rowDst = y * dstStride;
+                int row0 = y0 * srcStride;
+                int row1 = y1 * srcStride;
+
+                for (int x = 0; x < CanvasWidth; x++)
+                {
+                    double vx = (x + 0.5 - tx) * invSx;
+                    double srcXf = vx * vToSrcX - 0.5;
+                    if (srcXf < -0.5 || srcXf > sw - 0.5) continue;
+                    int x0 = Math.Max(0, Math.Min(sw - 1, (int)Math.Floor(srcXf)));
+                    int x1 = Math.Min(sw - 1, x0 + 1);
+                    double fx = Math.Max(0.0, Math.Min(1.0, srcXf - x0));
+
+                    int i00 = row0 + x0 * 4;
+                    int i10 = row0 + x1 * 4;
+                    int i01 = row1 + x0 * 4;
+                    int i11 = row1 + x1 * 4;
+                    double w00 = (1.0 - fx) * (1.0 - fy);
+                    double w10 = fx * (1.0 - fy);
+                    double w01 = (1.0 - fx) * fy;
+                    double w11 = fx * fy;
+
+                    int d = rowDst + x * 4;
+                    dstPx[d]     = Clamp(srcPx[i00]     * w00 + srcPx[i10]     * w10 + srcPx[i01]     * w01 + srcPx[i11]     * w11);
+                    dstPx[d + 1] = Clamp(srcPx[i00 + 1] * w00 + srcPx[i10 + 1] * w10 + srcPx[i01 + 1] * w01 + srcPx[i11 + 1] * w11);
+                    dstPx[d + 2] = Clamp(srcPx[i00 + 2] * w00 + srcPx[i10 + 2] * w10 + srcPx[i01 + 2] * w01 + srcPx[i11 + 2] * w11);
+                    dstPx[d + 3] = Clamp(srcPx[i00 + 3] * w00 + srcPx[i10 + 3] * w10 + srcPx[i01 + 3] * w01 + srcPx[i11 + 3] * w11);
+                }
+            }
+
+            BitmapSource cpu = BitmapSource.Create(CanvasWidth, CanvasHeight, 96, 96, PixelFormats.Pbgra32, null, dstPx, dstStride);
+            cpu.Freeze();
+            return cpu;
+        }
+
+        private static bool HasOpaquePixels(BitmapSource bitmap)
+        {
+            if (bitmap == null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0) return false;
+            BitmapSource bgra = bitmap.Format == PixelFormats.Pbgra32 || bitmap.Format == PixelFormats.Bgra32
+                ? bitmap
+                : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+            int stride = bgra.PixelWidth * 4;
+            byte[] pixels = new byte[stride * bgra.PixelHeight];
+            bgra.CopyPixels(pixels, stride, 0);
+            for (int i = 3; i < pixels.Length; i += 16)
+                if (pixels[i] > 8) return true;
+            for (int i = 3; i < pixels.Length; i += 4)
+                if (pixels[i] > 8) return true;
+            return false;
         }
 
         private BitmapSource ColorizeCore(BitmapSource source, string family)

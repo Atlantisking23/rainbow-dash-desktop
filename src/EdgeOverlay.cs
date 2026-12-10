@@ -20,10 +20,19 @@ namespace RainbowDashDesktop
                 {
                     string path = Path.Combine(assets, "edge", folder, i.ToString("000") + ".png");
                     if (!File.Exists(path)) { Complete = false; continue; }
-                    BitmapImage bitmap = new BitmapImage();
-                    bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.UriSource = new Uri(path, UriKind.Absolute); bitmap.EndInit(); bitmap.Freeze();
-                    images[i] = bitmap;
+                    try
+                    {
+                        BitmapImage bitmap = new BitmapImage();
+                        bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                        bitmap.UriSource = new Uri(Path.GetFullPath(path), UriKind.Absolute); bitmap.EndInit(); bitmap.Freeze();
+                        images[i] = bitmap;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (App.IsFatalRenderFailure(ex)) throw;
+                        Complete = false;
+                        App.Log("EdgeArt " + folder, ex);
+                    }
                 }
                 frames[folder] = images;
             }

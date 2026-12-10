@@ -54,14 +54,23 @@ namespace RainbowDashDesktop
             BitmapSource bitmap = frames[index];
             if (bitmap == null)
             {
-                BitmapImage decoded = new BitmapImage();
-                decoded.BeginInit();
-                decoded.CacheOption = BitmapCacheOption.OnLoad;
-                decoded.UriSource = new Uri(files[index], UriKind.Absolute);
-                decoded.EndInit();
-                decoded.Freeze();
-                frames[index] = decoded;
-                bitmap = decoded;
+                try
+                {
+                    BitmapImage decoded = new BitmapImage();
+                    decoded.BeginInit();
+                    decoded.CacheOption = BitmapCacheOption.OnLoad;
+                    decoded.UriSource = new Uri(files[index], UriKind.Absolute);
+                    decoded.EndInit();
+                    decoded.Freeze();
+                    frames[index] = decoded;
+                    bitmap = decoded;
+                }
+                catch (Exception ex)
+                {
+                    if (App.IsFatalRenderFailure(ex)) throw;
+                    App.Log("EnhancedArt " + key, ex);
+                    return null;
+                }
             }
             return bitmap;
         }

@@ -6,6 +6,10 @@
 
 ## 动作更新回顾
 
+### 2026-12-10 · 修复云宝本体消失
+
+只剩阴影、状态文字和额度圈时，新版会尝试用仍可读取的姿态画出云宝。找不到可用动画时，桌宠窗口会提示「未找到动画资源」。
+
 ### 2026-12-05 · 五位小伙伴来串门
 
 ![串门动画预览。苹果嘉儿抛来苹果酒，碧琪推来派对大炮，柔柔飞来加油，紫悦递书，珍奇送来星光墨镜。](https://raw.githubusercontent.com/Atlantisking23/rainbow-dash-desktop/f9acd7f4607c249c769e0036d8e79f71791700a9/docs/mane5-visit-highlights.gif)
@@ -90,6 +94,8 @@ DeepSeek Harness 加入后，云宝能跟随本机 Codex、Gemini（Antigravity�
 ```
 
 构建后的 `RainbowDash.exe` 会从同目录的 `assets/` 加载动画。想先看任务和休息动作，可以在退出正在运行的云宝后使用 `.\RainbowDash.exe --demo`。展开、收边和隐藏可用 `Ctrl + Alt + F10` 切换，也可以从系统托盘找回云宝。
+
+换电脑时，请把 `RainbowDash.exe`、`RainbowDash.exe.config` 和 `assets/` 一起复制，并把它们放在同一目录。要从桌面启动，可以创建一个指向 `RainbowDash.exe` 的快捷方式。
 
 ### 检查更新
 

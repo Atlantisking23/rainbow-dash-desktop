@@ -22,12 +22,21 @@ namespace RainbowDashDesktop
                 {
                     string file = Path.Combine(assets, "rest", name, i.ToString("000") + ".png");
                     if (!File.Exists(file)) { Complete = false; continue; }
-                    BitmapImage bitmap = new BitmapImage(); bitmap.BeginInit();
-                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.UriSource = new Uri(Path.GetFullPath(file), UriKind.Absolute);
-                    bitmap.EndInit(); bitmap.Freeze();
-                    if (bitmap.PixelWidth != 512 || bitmap.PixelHeight != 512) Complete = false;
-                    frames[i] = bitmap;
+                    try
+                    {
+                        BitmapImage bitmap = new BitmapImage(); bitmap.BeginInit();
+                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                        bitmap.UriSource = new Uri(Path.GetFullPath(file), UriKind.Absolute);
+                        bitmap.EndInit(); bitmap.Freeze();
+                        if (bitmap.PixelWidth != 512 || bitmap.PixelHeight != 512) Complete = false;
+                        frames[i] = bitmap;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (App.IsFatalRenderFailure(ex)) throw;
+                        Complete = false;
+                        App.Log("RestArt " + name, ex);
+                    }
                 }
                 clips[name] = frames;
             }
