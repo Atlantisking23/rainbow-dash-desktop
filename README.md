@@ -6,6 +6,10 @@
 
 ## 动作更新回顾
 
+### 2026-12-10 · 多屏与跨电脑运行
+
+桌宠会按当前屏幕的缩放和工作区重新计算收边位置。动画校准配置损坏时，程序会用默认设置启动。通过 ZIP 下载后，可双击 `build.bat` 编译。
+
 ### 2026-12-10 · 修复云宝本体消失
 
 只剩阴影、状态文字和额度圈时，新版会尝试用仍可读取的姿态画出云宝。找不到可用动画时，桌宠窗口会提示「未找到动画资源」。
@@ -86,14 +90,14 @@ DeepSeek Harness 加入后，云宝能跟随本机 Codex、Gemini（Antigravity�
 
 ## 构建与运行
 
-需要 Windows 10 或 11，以及 .NET Framework 4.7.2 及以上的 C# 编译器和 WPF 组件。下载或克隆仓库后，在仓库根目录直接双击 `build.bat`，或在 PowerShell 中执行以下命令，避免被 Windows 默认脚本策略或 ZIP 下载标记拦截。
+需要 Windows 10 或 11、.NET Framework 4.7.2 或更高版本，以及 C# 编译器和 WPF 组件。下载或克隆仓库后，在仓库根目录双击 `build.bat`，也可在 PowerShell 中执行以下命令。
 
 ```powershell
 .\build.bat
 .\RainbowDash.exe
 ```
 
-也可以直接通过 PowerShell 绕过策略运行构建脚本：
+如果要直接运行 `build.ps1`，可以为本次 PowerShell 进程指定执行策略。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
@@ -106,7 +110,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 ### 检查更新
 
-从源码目录启动云宝后，在右键或托盘菜单选择 **检查更新**。远程检查需要安装 Git，并让当前分支关联上游。若检测到上游提交，确认后会先拉取，再运行 `build.ps1` 并重启。仅有本地源码更新时，可以直接重新编译。失败详情见 `%LOCALAPPDATA%\RainbowDashDesktop\update.log`。
+从源码目录启动云宝后，在右键或托盘菜单选择 **检查更新**。远程检查需要安装 Git，并让当前分支关联上游。ZIP 下载版会提示仅检查了本地内容。若检测到上游提交，确认后会先拉取，再运行 `build.ps1` 并重启。仅有本地源码更新时，可以直接重新编译。失败详情见 `%LOCALAPPDATA%\RainbowDashDesktop\update.log`。
 
 ## 常用操作
 

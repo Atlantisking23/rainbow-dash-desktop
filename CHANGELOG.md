@@ -6,7 +6,8 @@
 - 修复未安装官方 Codex 的电脑持续显示「额度刷新暂时失败」的问题，改用明确提示并拉长探测间隔；重连检测到 Codex 启动时立即重新同步。
 - 修复通过 GitHub Download ZIP 下载或未安装 Git 时「检查更新」误报「已是最新版本」的问题，改为如实提示仅完成本地检测。
 - 新增 `RainbowDash.manifest` 声明 Per-Monitor V2 DPI 感知，统一使用 Win32 实时显示器列表与窗口 DPI 换算边界，并用 32/64 位兼容接口设置窗口扩展样式。
-- 新增 `build.bat` 绕过默认 PowerShell 执行策略和 ZIP 拦截，放宽 `RainbowDash.exe.config` 运行时要求到 .NET Framework 4.7.2，并提交碧琪派对大炮跳起头顶留白修复。
+- 新增 `build.bat`，双击即可用独立的 PowerShell 进程编译。程序配置声明的最低运行时为 .NET Framework 4.7.2。
+- 调整碧琪派对大炮响起时云宝的跳跃高度和惊吓特效位置，避免头顶被裁切。
 
 ## 2026-12-10 · 修复云宝本体消失
 
