@@ -15,7 +15,8 @@ namespace RainbowDashDesktop
         NotAProjectDirectory,
         UpToDate,
         LocalBuildAvailable,
-        RemoteUpdateAvailable
+        RemoteUpdateAvailable,
+        RemoteDiverged
     }
 
     internal sealed class ProjectUpdateReport
@@ -33,9 +34,11 @@ namespace RainbowDashDesktop
         public string[] ModifiedLocalFiles = new string[0];
         public bool RemoteChecked;
         public string RemoteError;
+        public int LocalAheadCount;
         public int RemoteBehindCount;
         public string[] RemoteSubjects = new string[0];
 
+        public bool HasLocalBuild { get { return HasNewerLocalCommit || ModifiedLocalFiles.Length > 0; } }
         public bool ShouldPullRemote { get { return Status == ProjectUpdateStatus.RemoteUpdateAvailable && RemoteBehindCount > 0; } }
 
         public string FormatSummary()
@@ -44,6 +47,14 @@ namespace RainbowDashDesktop
                 return "当前运行目录未找到项目源码或 build.ps1，无法自动检查与编译更新。";
 
             StringBuilder sb = new StringBuilder();
+            if (Status == ProjectUpdateStatus.RemoteDiverged)
+            {
+                sb.AppendFormat(CultureInfo.InvariantCulture,
+                    "本地分支与远程分支已分叉（本地独有 {0} 个提交，远程独有 {1} 个提交）。请先在 Git 中处理分叉，再检查远程更新。",
+                    LocalAheadCount, RemoteBehindCount);
+                sb.AppendLine();
+            }
+
             if (Status == ProjectUpdateStatus.RemoteUpdateAvailable)
             {
                 sb.AppendFormat(CultureInfo.InvariantCulture, "发现远程仓库有 {0} 个新提交可更新：", RemoteBehindCount);
@@ -56,7 +67,7 @@ namespace RainbowDashDesktop
                 if (HasDirtyWorktree)
                     sb.AppendLine("提示：本地有未提交修改，更新时将自动暂存并还原。");
             }
-            else if (Status == ProjectUpdateStatus.LocalBuildAvailable)
+            else if (HasLocalBuild)
             {
                 sb.AppendLine("检测到本地项目有新改动，尚未编译应用到当前运行的云宝：");
                 if (HasNewerLocalCommit && !String.IsNullOrEmpty(HeadShortHash))
@@ -70,13 +81,9 @@ namespace RainbowDashDesktop
                         sb.AppendFormat(CultureInfo.InvariantCulture, "  • 以及另外 {0} 个文件\n", ModifiedLocalFiles.Length - shown);
                 }
             }
-            else if (RemoteChecked)
+            else if (Status == ProjectUpdateStatus.UpToDate)
             {
-                sb.AppendLine("当前运行的云宝已是最新版本。");
-            }
-            else
-            {
-                sb.AppendLine("本地源码与当前运行程序一致（未检查远程更新）。");
+                sb.AppendLine(RemoteChecked ? "当前运行的云宝已是最新版本。" : "本地源码与当前运行程序一致（未检查远程更新）。");
             }
 
             if (!String.IsNullOrEmpty(Branch) || !String.IsNullOrEmpty(HeadShortHash))
@@ -129,9 +136,12 @@ namespace RainbowDashDesktop
             if (String.IsNullOrWhiteSpace(projectDir) || !Directory.Exists(projectDir)) return newer.ToArray();
             DateTime threshold = runningExeWriteUtc.AddSeconds(2);
 
-            string buildScript = Path.Combine(projectDir, "build.ps1");
-            if (File.Exists(buildScript) && File.GetLastWriteTimeUtc(buildScript) > threshold)
-                newer.Add("build.ps1");
+            foreach (string name in new string[] { "build.ps1", "RainbowDash.manifest" })
+            {
+                string file = Path.Combine(projectDir, name);
+                if (File.Exists(file) && File.GetLastWriteTimeUtc(file) > threshold)
+                    newer.Add(name);
+            }
 
             string srcDir = Path.Combine(projectDir, "src");
             if (Directory.Exists(srcDir))
@@ -172,7 +182,8 @@ namespace RainbowDashDesktop
             bool remoteChecked,
             string remoteError,
             int remoteBehindCount,
-            string[] remoteSubjects)
+            string[] remoteSubjects,
+            int localAheadCount = 0)
         {
             ProjectUpdateReport report = new ProjectUpdateReport
             {
@@ -187,6 +198,7 @@ namespace RainbowDashDesktop
                 ModifiedLocalFiles = modifiedLocalFiles ?? new string[0],
                 RemoteChecked = remoteChecked,
                 RemoteError = remoteError ?? "",
+                LocalAheadCount = Math.Max(0, localAheadCount),
                 RemoteBehindCount = Math.Max(0, remoteBehindCount),
                 RemoteSubjects = remoteSubjects ?? new string[0]
             };
@@ -198,9 +210,11 @@ namespace RainbowDashDesktop
             }
 
             report.HasNewerLocalCommit = headCommitUtc.HasValue && headCommitUtc.Value > runningExeWriteUtc.AddSeconds(2);
-            if (report.RemoteBehindCount > 0)
+            if (report.RemoteBehindCount > 0 && report.LocalAheadCount > 0)
+                report.Status = ProjectUpdateStatus.RemoteDiverged;
+            else if (report.RemoteBehindCount > 0)
                 report.Status = ProjectUpdateStatus.RemoteUpdateAvailable;
-            else if (report.HasNewerLocalCommit || report.ModifiedLocalFiles.Length > 0)
+            else if (report.HasLocalBuild)
                 report.Status = ProjectUpdateStatus.LocalBuildAvailable;
             else
                 report.Status = ProjectUpdateStatus.UpToDate;
@@ -224,10 +238,12 @@ namespace RainbowDashDesktop
             bool dirty = false;
             bool remoteChecked = false;
             string remoteError = "";
+            int localAhead = 0;
             int remoteBehind = 0;
             string[] remoteSubjects = new string[0];
 
-            if (!Directory.Exists(Path.Combine(projectDir, ".git")))
+            string gitEntry = Path.Combine(projectDir, ".git");
+            if (!Directory.Exists(gitEntry) && !File.Exists(gitEntry))
             {
                 remoteError = "当前目录不是 Git 仓库（例如通过 ZIP 下载），无法检查 GitHub 远程更新，仅完成本地源码检测";
             }
@@ -267,18 +283,26 @@ namespace RainbowDashDesktop
                         int fetchExit = RunProcess("git", "fetch --quiet", projectDir, 10000, out fetchOut, out fetchErr);
                         if (fetchExit == 0)
                         {
-                            remoteChecked = true;
-                            string behindOut, behindErr;
-                            if (RunProcess("git", "rev-list --count HEAD..@{u}", projectDir, 4000, out behindOut, out behindErr) == 0)
+                            string comparisonOut, comparisonErr;
+                            if (RunProcess("git", "rev-list --left-right --count HEAD...@{u}", projectDir, 4000, out comparisonOut, out comparisonErr) == 0)
                             {
-                                int count;
-                                if (Int32.TryParse(behindOut.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out count))
-                                    remoteBehind = Math.Max(0, count);
+                                string[] counts = comparisonOut.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                                int ahead, behind;
+                                if (counts.Length == 2 &&
+                                    Int32.TryParse(counts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ahead) &&
+                                    Int32.TryParse(counts[1], NumberStyles.None, CultureInfo.InvariantCulture, out behind))
+                                {
+                                    localAhead = ahead;
+                                    remoteBehind = behind;
+                                    remoteChecked = true;
+                                }
                             }
-                            if (remoteBehind > 0)
+                            if (!remoteChecked)
+                                remoteError = "无法比较本地与远程提交，已完成本地项目检测";
+                            if (remoteBehind > 0 && localAhead == 0)
                             {
                                 string logOut, logErr;
-                                if (RunProcess("git", "log -n 5 --format=%h %s HEAD..@{u}", projectDir, 4000, out logOut, out logErr) == 0)
+                                if (RunProcess("git", "log -n 5 \"--format=%h %s\" HEAD..@{u}", projectDir, 4000, out logOut, out logErr) == 0)
                                 {
                                     string[] lines = logOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                                     remoteSubjects = lines;
@@ -298,7 +322,7 @@ namespace RainbowDashDesktop
             }
 
             return Evaluate(projectDir, runningExePath, exeWriteUtc, branch, headHash, headSubject, headCommitUtc,
-                dirty, modifiedLocalFiles, remoteChecked, remoteError, remoteBehind, remoteSubjects);
+                dirty, modifiedLocalFiles, remoteChecked, remoteError, remoteBehind, remoteSubjects, localAhead);
         }
 
         public static string BuildUpdaterScript(int waitProcessId, string projectDir, bool pullRemote, bool autoStash, string logPath)
@@ -469,7 +493,8 @@ namespace RainbowDashDesktop
 
         private void PresentUpdateReport(ProjectUpdateReport report)
         {
-            if (report == null || report.Status == ProjectUpdateStatus.NotAProjectDirectory)
+            if (report == null || report.Status == ProjectUpdateStatus.NotAProjectDirectory ||
+                (report.Status == ProjectUpdateStatus.RemoteDiverged && !report.HasLocalBuild))
             {
                 ShowUpdateMessageBox(
                     report != null ? report.FormatSummary() : "未找到项目源码目录，无法检查更新。",
@@ -480,11 +505,10 @@ namespace RainbowDashDesktop
                 return;
             }
 
-            bool hasUpdate = report.Status == ProjectUpdateStatus.RemoteUpdateAvailable ||
-                report.Status == ProjectUpdateStatus.LocalBuildAvailable;
-            string question = hasUpdate
+            bool hasUpdate = report.ShouldPullRemote || report.HasLocalBuild;
+            string question = report.ShouldPullRemote
                 ? "\n\n是否立即自动更新、重新编译并重启云宝？"
-                : "\n\n是否仍要重新编译并重启云宝？";
+                : "\n\n是否重新编译本地源码并重启云宝？";
             MessageBoxResult defaultChoice = hasUpdate ? MessageBoxResult.Yes : MessageBoxResult.No;
             MessageBoxResult choice = ShowUpdateMessageBox(
                 report.FormatSummary() + question,

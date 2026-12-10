@@ -119,6 +119,14 @@ internal static class MenuAndUpdaterTests
                 zipSummary.Contains("未检查远程更新"),
                 "Download-ZIP project without .git explains remote check was skipped instead of falsely claiming up-to-date: " + zipSummary);
 
+            string appManifest = Path.Combine(fakeProject, "RainbowDash.manifest");
+            File.WriteAllText(appManifest, "<assembly />");
+            File.SetLastWriteTimeUtc(appManifest, baseUtc.AddMinutes(6));
+            ProjectUpdateReport zipNewManifest = ProjectUpdateChecker.Check(fakeProject, fakeExe);
+            Check(zipNewManifest.Status == ProjectUpdateStatus.LocalBuildAvailable && !zipNewManifest.ShouldPullRemote &&
+                zipNewManifest.ModifiedLocalFiles.SequenceEqual(new string[] { "RainbowDash.manifest" }),
+                "A newer Windows manifest alone offers a local rebuild in a ZIP project: " + zipNewManifest.FormatSummary());
+
             ProjectUpdateReport uncheckedLocal = ProjectUpdateChecker.Evaluate(fakeProject, fakeExe, baseUtc,
                 "", "", "", null, false, new string[0], false, "未检测到 Git", 0, new string[0]);
             string uncheckedSummary = uncheckedLocal.FormatSummary();
@@ -162,10 +170,110 @@ internal static class MenuAndUpdaterTests
 
             TestUpdaterPull(tempRoot, 0);
             TestUpdaterPull(tempRoot, 23);
+            TestGitUpdateChecks(tempRoot);
         }
         finally
         {
-            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+            if (Directory.Exists(tempRoot))
+            {
+                foreach (string file in Directory.GetFiles(tempRoot, "*", SearchOption.AllDirectories))
+                {
+                    FileAttributes attributes = File.GetAttributes(file);
+                    if ((attributes & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                }
+                Directory.Delete(tempRoot, true);
+            }
+        }
+    }
+
+    private static void TestGitUpdateChecks(string tempRoot)
+    {
+        try
+        {
+            RunGit(tempRoot, "--version");
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            if (error.NativeErrorCode != 2) throw;
+            Console.WriteLine("Git integration checks skipped because Git is unavailable.");
+            return;
+        }
+
+        string author = "-c user.name=UpdaterTest -c user.email=updater-test@example.invalid -c commit.gpgsign=false ";
+        string seed = Path.Combine(tempRoot, "seed");
+        Directory.CreateDirectory(Path.Combine(seed, "src"));
+        File.WriteAllText(Path.Combine(seed, "src", "Sample.cs"), "class Sample {}");
+        File.WriteAllText(Path.Combine(seed, "build.ps1"), "Write-Output 'ok'");
+        RunGit(seed, "init");
+        RunGit(seed, "symbolic-ref HEAD refs/heads/main");
+        RunGit(seed, "add .");
+        RunGit(seed, author + "commit -m Initial");
+        RunGit(tempRoot, "clone --bare seed origin.git");
+        RunGit(tempRoot, "clone origin.git checkout");
+        RunGit(seed, "remote add origin ../origin.git");
+        string checkout = Path.Combine(tempRoot, "checkout");
+        string linked = Path.Combine(tempRoot, "linked");
+        RunGit(checkout, "worktree add -b linked \"" + linked + "\"");
+        RunGit(linked, "branch --set-upstream-to=origin/main");
+
+        RunGit(seed, author + "commit --allow-empty -m \"Update with a multiword subject\"");
+        RunGit(seed, "push origin HEAD:main");
+        string linkedExe = CreateCurrentExecutable(linked);
+        string checkoutExe = CreateCurrentExecutable(checkout);
+        ProjectUpdateReport linkedReport = ProjectUpdateChecker.Check(linked, linkedExe);
+        Check(linkedReport.RemoteChecked && linkedReport.ShouldPullRemote && linkedReport.RemoteBehindCount == 1,
+            "A linked worktree checks its upstream like a regular Git checkout: " + linkedReport.FormatSummary());
+
+        ProjectUpdateReport behind = ProjectUpdateChecker.Check(checkout, checkoutExe);
+        Check(behind.ShouldPullRemote && behind.RemoteSubjects.Length == 1 &&
+            behind.FormatSummary().Contains("Update with a multiword subject"),
+            "A fast-forward update includes its complete subject: " + behind.FormatSummary());
+
+        RunGit(checkout, author + "commit --allow-empty -m Local");
+        ProjectUpdateReport diverged = ProjectUpdateChecker.Check(checkout, checkoutExe);
+        Check(diverged.Status == ProjectUpdateStatus.RemoteDiverged && diverged.RemoteChecked &&
+            diverged.LocalAheadCount == 1 && diverged.RemoteBehindCount == 1 && !diverged.ShouldPullRemote &&
+            !diverged.HasLocalBuild && diverged.FormatSummary().Contains("分叉"),
+            "A diverged branch explains why its remote update cannot be pulled: " + diverged.FormatSummary());
+
+        File.SetLastWriteTimeUtc(Path.Combine(checkout, "src", "Sample.cs"), File.GetLastWriteTimeUtc(checkoutExe).AddSeconds(10));
+        ProjectUpdateReport divergedWithLocalChanges = ProjectUpdateChecker.Check(checkout, checkoutExe);
+        Check(divergedWithLocalChanges.HasLocalBuild && !divergedWithLocalChanges.ShouldPullRemote &&
+            divergedWithLocalChanges.FormatSummary().Contains("src/Sample.cs"),
+            "A diverged branch can still offer to rebuild its own newer files: " + divergedWithLocalChanges.FormatSummary());
+    }
+
+    private static string CreateCurrentExecutable(string directory)
+    {
+        string executable = Path.Combine(directory, "RainbowDash.exe");
+        File.WriteAllBytes(executable, new byte[] { 1, 2, 3 });
+        File.SetLastWriteTimeUtc(executable, DateTime.UtcNow.AddMinutes(1));
+        return executable;
+    }
+
+    private static void RunGit(string directory, string arguments)
+    {
+        ProcessStartInfo start = new ProcessStartInfo("git", arguments)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        using (Process process = Process.Start(start))
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(10000))
+            {
+                process.Kill();
+                process.WaitForExit();
+                throw new Exception("Git command timed out: " + arguments);
+            }
+            if (process.ExitCode != 0)
+                throw new Exception("Git command failed: " + arguments + "\n" + stdout.Result + stderr.Result);
         }
     }
 
