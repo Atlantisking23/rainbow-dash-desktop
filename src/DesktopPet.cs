@@ -962,7 +962,7 @@ namespace RainbowDashDesktop
         internal static string QuotaStatusLabel(PetSnapshot snapshot)
         {
             if (snapshot.QuotaStatus == "refreshing") return "正在同步额度…";
-            if (snapshot.QuotaStatus == "expired") return "额度窗口已重置，正在获取新额度…";
+            if (snapshot.QuotaStatus == "expired") return "额度窗口已重置 · 等待新额度";
             if (snapshot.QuotaStatus == "retrying")
             {
                 if (snapshot.QuotaLastFailure == "auth-required") return "额度需要登录 · 请检查 ChatGPT / Codex 登录状态";
@@ -971,9 +971,12 @@ namespace RainbowDashDesktop
             if (snapshot.QuotaStatus == "unavailable")
             {
                 if (snapshot.QuotaLastFailure == "unavailable")
-                    return "未检测到本机官方 Codex · 额度功能待启用";
+                    return snapshot.FiveHourRemaining.HasValue || snapshot.WeekRemaining.HasValue
+                        ? "未检测到本机官方 Codex · 保留仍有效的额度"
+                        : "未检测到本机官方 Codex · 额度功能待启用";
                 return "暂未取得额度 · 将自动重试";
             }
+            if (snapshot.QuotaSource == "mixed") return "官方额度与本地记录 · 每分钟自动刷新";
             return snapshot.QuotaSource == "account/rateLimits/read" ? "官方额度接口 · 每分钟自动刷新" : "本地额度快照 · 等待官方接口同步";
         }
 

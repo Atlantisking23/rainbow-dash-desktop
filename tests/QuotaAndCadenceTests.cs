@@ -54,6 +54,10 @@ internal static class QuotaAndCadenceTests
                 string cleanLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "unavailable", QuotaLastFailure = "unavailable" });
                 Check(cleanLabel.Contains("未检测到") && !cleanLabel.Contains("失败") && !cleanLabel.Contains("保留最近记录"),
                     "Clean PC without Codex shows calm unconfigured quota label instead of temporary failure: " + cleanLabel);
+                string cachedLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "unavailable", QuotaLastFailure = "unavailable", WeekRemaining = 41 });
+                Check(cachedLabel.Contains("未检测到") && cachedLabel.Contains("仍有效"), "The quota label accounts for a valid cached window when Codex is absent.");
+                string mixedLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "ok", QuotaSource = "mixed" });
+                Check(mixedLabel.Contains("官方额度与本地记录"), "The quota label describes both sources after a partial refresh.");
                 string retryLabel = PetWindow.QuotaStatusLabel(new PetSnapshot { QuotaStatus = "retrying", QuotaLastFailure = "service-error" });
                 Check(retryLabel.Contains("保留最近记录") && retryLabel.Contains("自动重试中"),
                     "Real quota service failure retains the retrying fallback label: " + retryLabel);

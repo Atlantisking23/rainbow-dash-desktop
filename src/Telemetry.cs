@@ -94,7 +94,7 @@ namespace RainbowDashDesktop
         private readonly object quotaGate = new object();
         private readonly AutoResetEvent quotaWake = new AutoResetEvent(false);
         private readonly QuotaRefreshSchedule quotaSchedule = new QuotaRefreshSchedule();
-        private QuotaReading liveQuota;
+        private QuotaWindowReading fiveHourQuota, weekQuota;
         private string quotaFailure = "";
         private readonly Func<ProcessReading> processReader;
         private readonly GeminiMonitor geminiMonitor;
@@ -103,7 +103,6 @@ namespace RainbowDashDesktop
         private volatile bool disposed;
         private int refreshRequested;
         private PetSnapshot snapshot = new PetSnapshot { Source = "Codex 本地日志", Detail = "正在读取任务状态…" };
-        private QuotaReading quota;
         private DateTime nextDiscovery = DateTime.MinValue, nextProcessCheck = DateTime.MinValue;
         private DateTime nextFullDiscovery = DateTime.MinValue;
         private bool running;
@@ -316,7 +315,7 @@ namespace RainbowDashDesktop
                 lock (quotaGate)
                 {
                     DateTime now = DateTime.UtcNow;
-                    quotaSchedule.ObserveResets(ChooseQuota(), now);
+                    ObserveQuotaResets(now);
                     shouldRead = quotaSchedule.TryStart(now);
                 }
                 if (shouldRead)
@@ -328,7 +327,7 @@ namespace RainbowDashDesktop
                     catch (Exception) { status = "reader-error"; }
                     lock (quotaGate)
                     {
-                        if (success && (liveQuota == null || reading.UpdatedUtc >= liveQuota.UpdatedUtc)) liveQuota = reading;
+                        if (success) RecordQuota(reading, true);
                         quotaFailure = success ? "" : status ?? "unavailable";
                         quotaSchedule.Finish(DateTime.UtcNow, success, status);
                     }
@@ -338,10 +337,16 @@ namespace RainbowDashDesktop
             }
         }
 
-        // quotaGate protects both immutable readings and refresh scheduling.
-        private QuotaReading ChooseQuota()
+        private void RecordQuota(QuotaReading reading, bool live)
         {
-            return liveQuota != null && (quota == null || liveQuota.UpdatedUtc >= quota.UpdatedUtc) ? liveQuota : quota;
+            fiveHourQuota = QuotaWindowReading.Latest(fiveHourQuota, reading.FiveHourRemaining, reading.FiveHourResetUtc, reading.UpdatedUtc, live);
+            weekQuota = QuotaWindowReading.Latest(weekQuota, reading.WeekRemaining, reading.WeekResetUtc, reading.UpdatedUtc, live);
+        }
+
+        private bool ObserveQuotaResets(DateTime now)
+        {
+            return quotaSchedule.ObserveResets(fiveHourQuota == null ? null : fiveHourQuota.ResetUtc,
+                weekQuota == null ? null : weekQuota.ResetUtc, now);
         }
 
         private void ApplyQuota(PetSnapshot target, DateTime now)
@@ -349,30 +354,31 @@ namespace RainbowDashDesktop
             bool resetRequested;
             lock (quotaGate)
             {
-                QuotaReading selected = ChooseQuota();
-                resetRequested = quotaSchedule.ObserveResets(selected, now);
+                resetRequested = ObserveQuotaResets(now);
                 target.QuotaLastAttemptUtc = quotaSchedule.LastAttemptUtc;
                 target.QuotaLastFailure = quotaFailure;
-                target.FiveHourRemaining = target.WeekRemaining = null;
-                target.FiveHourResetUtc = target.WeekResetUtc = target.QuotaUpdatedUtc = null;
-                target.QuotaSource = "";
-                bool expired = false;
-                if (selected != null)
-                {
-                    target.QuotaSource = Object.ReferenceEquals(selected, liveQuota) ? "account/rateLimits/read" : "local-log";
-                    target.FiveHourResetUtc = selected.FiveHourResetUtc;
-                    target.WeekResetUtc = selected.WeekResetUtc;
-                    target.QuotaUpdatedUtc = selected.UpdatedUtc;
-                    bool fiveExpired = selected.FiveHourResetUtc.HasValue && selected.FiveHourResetUtc.Value <= now;
-                    bool weekExpired = selected.WeekResetUtc.HasValue && selected.WeekResetUtc.Value <= now;
-                    target.FiveHourRemaining = fiveExpired ? null : selected.FiveHourRemaining;
-                    target.WeekRemaining = weekExpired ? null : selected.WeekRemaining;
-                    expired = fiveExpired || weekExpired;
-                }
+                target.FiveHourResetUtc = fiveHourQuota == null ? null : fiveHourQuota.ResetUtc;
+                target.WeekResetUtc = weekQuota == null ? null : weekQuota.ResetUtc;
+                bool fiveExpired = target.FiveHourResetUtc <= now;
+                bool weekExpired = target.WeekResetUtc <= now;
+                QuotaWindowReading visibleFive = fiveExpired ? null : fiveHourQuota;
+                QuotaWindowReading visibleWeek = weekExpired ? null : weekQuota;
+                target.FiveHourRemaining = visibleFive == null ? (double?)null : visibleFive.Remaining;
+                target.WeekRemaining = visibleWeek == null ? (double?)null : visibleWeek.Remaining;
+                QuotaWindowReading newest = weekQuota;
+                if (fiveHourQuota != null && (newest == null || fiveHourQuota.UpdatedUtc > newest.UpdatedUtc)) newest = fiveHourQuota;
+                target.QuotaUpdatedUtc = newest == null ? (DateTime?)null : newest.UpdatedUtc;
+
+                QuotaWindowReading visible = visibleFive ?? visibleWeek;
+                target.QuotaSource = visible == null ? "" :
+                    visibleFive != null && visibleWeek != null && visibleFive.Live != visibleWeek.Live ? "mixed" :
+                    visible.Live ? "account/rateLimits/read" : "local-log";
+
                 bool unavailable = String.Equals(quotaFailure, "unavailable", StringComparison.Ordinal);
                 target.QuotaStatus = quotaSchedule.InFlight ? "refreshing" :
-                    !String.IsNullOrEmpty(quotaFailure) && !unavailable ? "retrying" :
-                    expired ? "expired" : selected == null ? "unavailable" : "ok";
+                    unavailable ? "unavailable" :
+                    !String.IsNullOrEmpty(quotaFailure) ? "retrying" :
+                    fiveExpired || weekExpired ? "expired" : visible == null ? "unavailable" : "ok";
             }
             if (resetRequested) SignalQuota();
         }
@@ -690,7 +696,7 @@ namespace RainbowDashDesktop
             if (limits == null && (recordType == "account/rateLimits/updated" || recordType == "rate_limits")) limits = payload;
             if (limits != null && TelemetryParser.TryQuota(limits, timestamp, out reading))
             {
-                lock (quotaGate) if (quota == null || reading.UpdatedUtc >= quota.UpdatedUtc) quota = reading;
+                lock (quotaGate) RecordQuota(reading, false);
             }
             if (recordType != "event_msg") return;
             if (!lastObservedUtc.HasValue || timestamp > lastObservedUtc.Value) lastObservedUtc = timestamp;
@@ -740,14 +746,13 @@ namespace RainbowDashDesktop
             if (NextAttemptUtc > now) NextAttemptUtc = now;
         }
 
-        internal bool ObserveResets(QuotaReading reading, DateTime now)
+        internal bool ObserveResets(DateTime? fiveHourResetUtc, DateTime? weekResetUtc, DateTime now)
         {
-            if (reading == null) return false;
             bool changed = false;
-            if (reading.FiveHourResetUtc.HasValue && reading.FiveHourResetUtc.Value <= now && observedFiveResetUtc != reading.FiveHourResetUtc)
-            { observedFiveResetUtc = reading.FiveHourResetUtc; changed = true; }
-            if (reading.WeekResetUtc.HasValue && reading.WeekResetUtc.Value <= now && observedWeekResetUtc != reading.WeekResetUtc)
-            { observedWeekResetUtc = reading.WeekResetUtc; changed = true; }
+            if (fiveHourResetUtc <= now && observedFiveResetUtc != fiveHourResetUtc)
+            { observedFiveResetUtc = fiveHourResetUtc; changed = true; }
+            if (weekResetUtc <= now && observedWeekResetUtc != weekResetUtc)
+            { observedWeekResetUtc = weekResetUtc; changed = true; }
             if (changed) Request(now);
             return changed;
         }
@@ -829,6 +834,29 @@ namespace RainbowDashDesktop
         internal double? FiveHourRemaining, WeekRemaining;
         internal DateTime? FiveHourResetUtc, WeekResetUtc;
         internal DateTime UpdatedUtc;
+    }
+
+    internal sealed class QuotaWindowReading
+    {
+        internal readonly double Remaining;
+        internal readonly DateTime? ResetUtc;
+        internal readonly DateTime UpdatedUtc;
+        internal readonly bool Live;
+
+        private QuotaWindowReading(double remaining, DateTime? resetUtc, DateTime updatedUtc, bool live)
+        {
+            Remaining = remaining;
+            ResetUtc = resetUtc;
+            UpdatedUtc = updatedUtc;
+            Live = live;
+        }
+
+        internal static QuotaWindowReading Latest(QuotaWindowReading current, double? remaining, DateTime? resetUtc, DateTime updatedUtc, bool live)
+        {
+            if (!remaining.HasValue) return current;
+            if (current != null && (current.UpdatedUtc > updatedUtc || (current.UpdatedUtc == updatedUtc && current.Live && !live))) return current;
+            return new QuotaWindowReading(remaining.Value, resetUtc, updatedUtc, live);
+        }
     }
 
     internal static class TelemetryParser

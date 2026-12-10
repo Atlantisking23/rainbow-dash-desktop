@@ -73,9 +73,9 @@ public static class TelemetryTests
         schedule.Finish(now.AddSeconds(169), true);
         Assert(schedule.TryStart(now.AddSeconds(169)), "a refresh requested during a live read is not lost");
         schedule.Finish(now.AddSeconds(169), true);
-        QuotaReading expired = new QuotaReading { FiveHourResetUtc = now.AddSeconds(170), WeekResetUtc = now.AddDays(1) };
-        Assert(!schedule.ObserveResets(expired, now.AddSeconds(169)), "future resets do not cause premature quota polling");
-        Assert(schedule.ObserveResets(expired, now.AddSeconds(170)) && !schedule.ObserveResets(expired, now.AddSeconds(171)), "each expired reset requests one immediate read without a retry storm");
+        DateTime fiveReset = now.AddSeconds(170), weekReset = now.AddDays(1);
+        Assert(!schedule.ObserveResets(fiveReset, weekReset, now.AddSeconds(169)), "future resets do not cause premature quota polling");
+        Assert(schedule.ObserveResets(fiveReset, weekReset, now.AddSeconds(170)) && !schedule.ObserveResets(fiveReset, weekReset, now.AddSeconds(171)), "each expired reset requests one immediate read without a retry storm");
         Assert(schedule.TryStart(now.AddSeconds(171)), "reset expiry bypasses the ordinary minute interval");
         schedule.Finish(now.AddSeconds(171), false);
         Assert(!schedule.TryStart(now.AddSeconds(172)), "failure after reset respects backoff instead of spinning on the expired cache");
@@ -110,6 +110,29 @@ public static class TelemetryTests
                 PetSnapshot refreshed = monitor.Read();
                 Assert(refreshed.FiveHourRemaining == 87 && refreshed.WeekRemaining == 64 && refreshed.QuotaSource == "account/rateLimits/read" && refreshed.QuotaLastAttemptUtc.HasValue, "server quota supersedes older logs and exposes its own source and attempt time");
             }
+            FakeQuotaReader partial = new FakeQuotaReader
+            {
+                Result = new QuotaReading { FiveHourRemaining = 87, FiveHourResetUtc = now.AddHours(3), UpdatedUtc = now.AddSeconds(1) }
+            };
+            DateTime laterLog = now.AddSeconds(2);
+            string weeklyLog = "{\"timestamp\":\"" + laterLog.ToString("o") + "\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"secondary\":{\"used_percent\":49,\"window_minutes\":10080,\"resets_at\":" + reset + "}}}}\n";
+            using (CodexMonitor monitor = new CodexMonitor(fixtureRoot, delegate { return new ProcessReading { Running = true }; }, false, partial, true))
+            {
+                Assert(partial.Entered.WaitOne(1000), "partial live quota is requested");
+                monitor.PollForTest(now);
+                partial.Release.Set();
+                WaitUntil(delegate { return monitor.Read().QuotaStatus == "ok"; }, "partial live quota refresh completes");
+                PetSnapshot mixed = monitor.Read();
+                Assert(mixed.FiveHourRemaining == 87 && mixed.WeekRemaining == 41 && mixed.QuotaSource == "mixed",
+                    "a partial live response must preserve the valid cached weekly quota");
+                File.AppendAllText(Path.Combine(fixtureRoot, "rollout-quota.jsonl"), weeklyLog);
+                monitor.PollForTest(laterLog);
+                mixed = monitor.Read();
+                Assert(mixed.FiveHourRemaining == 87 && mixed.WeekRemaining == 51 && mixed.QuotaUpdatedUtc == laterLog &&
+                    mixed.FiveHourResetUtc == now.AddHours(3) && mixed.WeekResetUtc == new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(reset),
+                    "partial log updates only replace the window they contain, including its own reset and reading time");
+            }
+            File.WriteAllText(Path.Combine(fixtureRoot, "rollout-quota.jsonl"), MetadataLine() + Record(now.AddSeconds(-10), "task_started", "quota-turn") + quotaLine);
             FakeQuotaReader failing = new FakeQuotaReader { Fail = true };
             failing.Release.Set();
             using (CodexMonitor monitor = new CodexMonitor(fixtureRoot, delegate { return new ProcessReading { Running = true, StartedUtc = now.AddMinutes(-1) }; }, false, failing, true))
@@ -133,6 +156,17 @@ public static class TelemetryTests
             }
             string expiredLine = quotaLine.Replace(reset.ToString(), ((long)(now.AddSeconds(-10) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds).ToString());
             File.WriteAllText(Path.Combine(fixtureRoot, "rollout-quota.jsonl"), MetadataLine() + expiredLine);
+            FakeQuotaReader unavailableAfterReset = new FakeQuotaReader { Fail = true, FailureStatus = "unavailable" };
+            using (CodexMonitor monitor = new CodexMonitor(fixtureRoot, delegate { return new ProcessReading { Running = false }; }, false, unavailableAfterReset, true))
+            {
+                Assert(unavailableAfterReset.Entered.WaitOne(1000), "missing-Codex probe waits while the expired log is loaded");
+                monitor.PollForTest(now);
+                unavailableAfterReset.Release.Set();
+                WaitUntil(delegate { return monitor.Read().QuotaLastFailure == "unavailable"; }, "missing Codex after expiry is reported by the reader");
+                PetSnapshot missing = monitor.Read();
+                Assert(missing.QuotaStatus == "unavailable" && !missing.FiveHourRemaining.HasValue && !missing.WeekRemaining.HasValue,
+                    "expired cached quota must not report that a refresh is pending after Codex was found to be missing");
+            }
             FakeQuotaReader stopped = new FakeQuotaReader();
             CodexMonitor disposing = new CodexMonitor(fixtureRoot, delegate { return new ProcessReading { Running = true, StartedUtc = now.AddMinutes(-1) }; }, false, stopped, true);
             Assert(stopped.Entered.WaitOne(1000), "disposal fixture has a live quota request in flight");
