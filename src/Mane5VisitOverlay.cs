@@ -520,7 +520,7 @@ namespace RainbowDashDesktop
             // Pinkie shock "!" & radial comic lines
             if (!reducedMotion && f.FxShockLines && f.FxShockAlpha > 0.03)
             {
-                Point bang = Mane5VisitLayout.PreviewToOverlay(456.0 + f.RdDx - 38.0, 280.0 - 196.0 + f.RdDy, fromRight);
+                Point bang = Mane5VisitLayout.PreviewToOverlay(456.0 + f.RdDx - 44.0, 280.0 - 212.0 + f.RdDy, fromRight);
                 Canvas.SetLeft(shockBangText, bang.X - 6);
                 Canvas.SetTop(shockBangText, bang.Y - 10);
                 shockBangText.Opacity = f.FxShockAlpha;
@@ -529,8 +529,8 @@ namespace RainbowDashDesktop
                 for (int i = 0; i < 4; i++)
                 {
                     double ang = degs[i] * Math.PI / 180.0;
-                    double p0x = 456.0 + f.RdDx - 16.0 + Math.Cos(ang) * 38.0;
-                    double p0y = 280.0 - 175.0 + f.RdDy + Math.Sin(ang) * 28.0;
+                    double p0x = 456.0 + f.RdDx - 16.0 + Math.Cos(ang) * 44.0;
+                    double p0y = 280.0 - 190.0 + f.RdDy + Math.Sin(ang) * 32.0;
                     Point s0 = Mane5VisitLayout.PreviewToOverlay(p0x, p0y, fromRight);
                     Point s1 = Mane5VisitLayout.PreviewToOverlay(p0x + Math.Cos(ang) * 14.0, p0y + Math.Sin(ang) * 12.0, fromRight);
                     shockLines[i].X1 = s0.X; shockLines[i].Y1 = s0.Y;

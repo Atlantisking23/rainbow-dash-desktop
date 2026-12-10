@@ -212,6 +212,7 @@ internal static class Mane5VisitTests
             bool sawRdBubble = false;
             bool sawStatus = false;
             HashSet<string> rdPoses = new HashSet<string>(StringComparer.Ordinal);
+            Dictionary<string, int> rdTopAlphaY = new Dictionary<string, int>(StringComparer.Ordinal);
 
             for (double t = 0.0; t < duration; t += 0.12)
             {
@@ -238,6 +239,25 @@ internal static class Mane5VisitTests
                     BitmapSource rdb = art.GetRdPose(f.RdPoseKey);
                     Check(rdb != null && rdb.PixelWidth == 512 && rdb.PixelHeight == 512,
                         "Dedicated RD visit pose loads at native 512x512: " + f.RdPoseKey);
+                    if (rdb != null)
+                    {
+                        int minY;
+                        if (!rdTopAlphaY.TryGetValue(f.RdPoseKey, out minY))
+                        {
+                            FormatConvertedBitmap bgra = new FormatConvertedBitmap(rdb, PixelFormats.Bgra32, null, 0);
+                            int stride = 512 * 4;
+                            byte[] px = new byte[stride * 512];
+                            bgra.CopyPixels(px, stride, 0);
+                            minY = 512;
+                            for (int y = 0; y < 512 && minY == 512; y++)
+                                for (int x = 0; x < 512; x++)
+                                    if (px[y * stride + x * 4 + 3] > 10) { minY = y; break; }
+                            rdTopAlphaY[f.RdPoseKey] = minY;
+                        }
+                        double topInPetDip = 7.0 + (minY / 512.0) * 200.0 + f.RdDy * Mane5VisitLayout.WorldScale;
+                        Check(topInPetDip >= 3.0,
+                            "RD visit pose stays cleanly below PetWindow top edge without clipping (" + f.RdPoseKey + " at t=" + t.ToString("F2") + ": top=" + topInPetDip.ToString("F1") + " DIP).");
+                    }
                 }
                 if (!String.IsNullOrEmpty(f.PropKey))
                 {

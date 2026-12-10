@@ -720,7 +720,7 @@ namespace RainbowDashDesktop
             {
                 double su = (t - 2.22) / 0.72;
                 f.RdPoseKey = "pk_0_shock_jump";
-                f.RdDy = -Math.Sin(su * Math.PI) * 42.0;
+                f.RdDy = -Math.Sin(su * Math.PI) * 14.5;
                 f.RdDx = Math.Sin(su * Math.PI) * 14.0;
             }
             else if (t < 3.92)
