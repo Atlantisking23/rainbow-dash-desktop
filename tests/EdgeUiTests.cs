@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -30,6 +31,14 @@ internal static class EdgeUiTests
             "The test reads its own native window rectangle");
         Matrix deviceToDip = PresentationSource.FromVisual(window).CompositionTarget.TransformFromDevice;
         return new Size((rect.Right - rect.Left) * deviceToDip.M11, (rect.Bottom - rect.Top) * deviceToDip.M22);
+    }
+
+    private static Point NativePosition(Window window)
+    {
+        NativeRect rect;
+        Check(GetWindowRect(new System.Windows.Interop.WindowInteropHelper(window).Handle, out rect),
+            "The test reads its own native position");
+        return new Point(rect.Left, rect.Top);
     }
 
     [STAThread]
@@ -138,6 +147,7 @@ internal static class EdgeUiTests
                     Near(actual.Height, viaScreen.Height, scale + " opaque height includes user scale");
                 }
                 settings.Scale = 1; Call(window, "ApplyScaleAndCollapse"); window.UpdateLayout();
+                CheckMixedDpiDragAndPlacement(window, settings, monitors[0].WorkArea);
                 // Exercise the actual release integration using the real rendered pony
                 // alpha bounds, including an overshoot caused by holding its center.
                 foreach (DockEdge edge in new DockEdge[] { DockEdge.Left, DockEdge.Right, DockEdge.Top, DockEdge.Bottom })
@@ -157,10 +167,15 @@ internal static class EdgeUiTests
                     { window.Top += work.Top - visible.Top - 40; release = new Point(work.Left + work.Width / 2, work.Top); }
                     else
                     { window.Top += work.Bottom - visible.Bottom + 40; release = new Point(work.Left + work.Width / 2, work.Bottom - 1); }
+                    Matrix pixelsToDips = (Matrix)Call(window, "ScreenPixelsToDips");
+                    Matrix dipsToPixels = pixelsToDips;
+                    dipsToPixels.Invert();
+                    Point releasePixels = dipsToPixels.Transform(release);
+                    Point pressPixels = dipsToPixels.Transform(release - new Vector(20, 20));
+                    Set(window, "gesturePixelsToDips", pixelsToDips);
+                    Call(window, "BeginScreenDrag", pressPixels, releasePixels, false);
                     DragInteractionController drag = (DragInteractionController)Field(window, "drag");
-                    drag.Begin(new Point(0, 0), new Point(window.Left, window.Top), false);
-                    drag.Move(new Point(20, 20), 4, 4);
-                    Set(window, "lastPointerPosition", release);
+                    drag.Move(release, 4, 4);
                     bool isSide = edge == DockEdge.Left || edge == DockEdge.Right;
                     window.UpdateLayout();
                     Rect preDock = (Rect)Call(window, "VisiblePetBounds");
@@ -217,6 +232,62 @@ internal static class EdgeUiTests
         };
         app.Run(window);
         return result;
+    }
+
+    private static void CheckMixedDpiDragAndPlacement(PetWindow window, UiSettings settings, Rect work)
+    {
+        window.Left = work.Left + (work.Width - window.Width) / 2;
+        window.Top = work.Top + (work.Height - window.Height) / 2;
+        Point startingPixels = NativePosition(window);
+        Matrix originalDpi = (Matrix)Call(window, "ScreenPixelsToDips");
+        Matrix formerDpi = new Matrix(originalDpi.M11 / 1.5, 0, 0, originalDpi.M22 / 1.5, 0, 0);
+        Set(window, "gesturePixelsToDips", formerDpi);
+
+        Point pointer = startingPixels + new Vector(80, 100);
+        Vector movement = new Vector(Math.Ceiling(20 / formerDpi.M11), 0);
+        Call(window, "BeginScreenDrag", pointer, pointer, true);
+        Check((bool)Call(window, "TrackDrag", pointer + movement, 1000L), "A press at the captured monitor scale starts a sprint");
+        DragInteractionController drag = (DragInteractionController)Field(window, "drag");
+        Check(drag.FacesRight, "The sprint faces its physical direction");
+        Point movedPixels = startingPixels + movement;
+        Check(NativePosition(window) == movedPixels, "The HWND preserves the physical grab offset at a different DPI");
+        Point movedLogical = originalDpi.Transform(movedPixels);
+        Near(window.Left, movedLogical.X, "WPF Left tracks the native move");
+        Near(window.Top, movedLogical.Y, "WPF Top tracks the native move");
+
+        Point next = pointer + movement + new Vector(1, 0);
+        Check((bool)Call(window, "TrackDrag", next, 1016L) && drag.FacesRight,
+            "One pixel at the DPI boundary does not reverse the sprint");
+        Check(NativePosition(window) == startingPixels + movement + new Vector(1, 0),
+            "One pixel at the DPI boundary moves the HWND by one pixel");
+        SprintDynamicsController sprint = (SprintDynamicsController)Field(window, "sprintDynamics");
+        Check(sprint.Sample(1016L, true, false).RainboomProgress < 0, "A slow DPI crossing does not trigger a rainbow burst");
+        Call(window, "FinishPointerGesture", false);
+
+        Call(window, "CaptureWindowPlacement");
+        Point savedPixels = NativePosition(window);
+        Point legacy = formerDpi.Transform(savedPixels);
+        settings.Left = legacy.X;
+        settings.Top = legacy.Y;
+        JavaScriptSerializer serializer = new JavaScriptSerializer();
+        UiSettings stored = serializer.Deserialize<UiSettings>(serializer.Serialize(settings));
+        Check(stored.WindowPixelLeft == savedPixels.X && stored.WindowPixelTop == savedPixels.Y,
+            "Settings capture the actual native coordinates and preserve both through JSON");
+        window.Left = work.Left;
+        window.Top = work.Top;
+        Set(window, "settings", stored);
+        Check((bool)Call(window, "TryRestoreWindowPosition"), "Startup restores the saved physical location");
+        Call(window, "ClampToScreen");
+        Check(NativePosition(window) == savedPixels, "Startup clamps an on-screen native position without moving it");
+        Set(window, "settings", settings);
+        settings.WindowPixelLeft = null;
+        settings.WindowPixelTop = null;
+        Check((bool)Call(window, "TryRestoreWindowPosition"), "Settings written before physical placement still restore");
+        Near(window.Left, legacy.X, "Older settings keep their logical horizontal location");
+        Near(window.Top, legacy.Y, "Older settings keep their logical vertical location");
+        settings.Left = Double.NaN;
+        settings.Top = Double.NaN;
+        Set(window, "gesturePixelsToDips", originalDpi);
     }
 
     private static void CheckSideExit(PetWindow window, DockEdge edge)

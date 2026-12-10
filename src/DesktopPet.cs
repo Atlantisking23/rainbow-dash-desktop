@@ -114,6 +114,8 @@ namespace RainbowDashDesktop
         public bool AutonomousPatrol;
         public double Left = Double.NaN;
         public double Top = Double.NaN;
+        public int? WindowPixelLeft;
+        public int? WindowPixelTop;
         public double Scale = 1.0;
         public bool QuotaCollapsed;
         public bool EdgeDockingEnabled = true;
@@ -481,7 +483,7 @@ namespace RainbowDashDesktop
         private long dockTransitionAt;
         private Rect dockTransitionFrom;
         private bool edgePressed;
-        private Point edgePressPoint;
+        private Point edgePressPixels;
         private readonly string previewEdge;
         private readonly bool previewEdgeHover;
         private readonly int previewEdgeFrame = -1;
@@ -796,9 +798,7 @@ namespace RainbowDashDesktop
 
         private void WindowLoaded(object sender, RoutedEventArgs e)
         {
-            if (!Double.IsNaN(settings.Left) && !Double.IsNaN(settings.Top))
-            { Left = settings.Left; Top = settings.Top; }
-            else
+            if (!TryRestoreWindowPosition())
             {
                 IList<EdgeMonitor> initialMonitors = GetEdgeMonitors();
                 Rect area = initialMonitors.Count > 0 && !initialMonitors[0].WorkArea.IsEmpty ? initialMonitors[0].WorkArea : SystemParameters.WorkArea;
@@ -1677,29 +1677,39 @@ namespace RainbowDashDesktop
         {
             if (!drag.IsPressed) return;
             if (e.LeftButton != MouseButtonState.Pressed) { FinishPointerGesture(false); return; }
+            if (!TrackDrag(PointerScreenPixels(e), interactionClock.ElapsedMilliseconds)) return;
+            AdvanceAnimation(); UpdateStatusText(lastSnapshot);
+            e.Handled = true;
+        }
+
+        private bool TrackDrag(Point screenPixels, long now)
+        {
             bool wasDragging = drag.IsDragging;
-            Point position = drag.Move(PointerScreenPosition(e), SystemParameters.MinimumHorizontalDragDistance,
+            lastPointerPixels = screenPixels;
+            Point sample = gesturePixelsToDips.Transform(screenPixels);
+            Point position = drag.Move(sample, SystemParameters.MinimumHorizontalDragDistance,
                 SystemParameters.MinimumVerticalDragDistance);
-            if (!drag.IsDragging) return;
+            if (!drag.IsDragging) return false;
             if (!wasDragging)
             {
-                dragStartedMs = interactionClock.ElapsedMilliseconds;
+                dragStartedMs = now;
                 CancelEnhancedAction(true);
-                sprintDynamics.BeginDrag(lastPointerPosition, dragStartedMs);
+                sprintDynamics.BeginDrag(sample, now);
                 NotifyRestInteraction(RestAttentionKind.Drag);
                 // Dragging dismisses an old preview, and never creates a task override.
                 manualState = null; manualInteraction = false;
                 Poll();
             }
-            Left = position.X; Top = position.Y;
-            OnSprintDragSample(lastPointerPosition, interactionClock.ElapsedMilliseconds);
-            AdvanceAnimation(); UpdateStatusText(lastSnapshot);
-            e.Handled = true;
+            Matrix toPixels = gesturePixelsToDips;
+            toPixels.Invert();
+            MoveWindowToPixels(toPixels.Transform(position));
+            OnSprintDragSample(sample, now);
+            return true;
         }
 
         private void PetPointerUp(object sender, MouseButtonEventArgs e)
         {
-            lastPointerPosition = PointerScreenPosition(e);
+            lastPointerPixels = PointerScreenPixels(e);
             bool hadPress = drag.IsPressed;
             bool clicked = FinishPointerGesture(true);
             if (hadPress) e.Handled = true;
@@ -1722,15 +1732,51 @@ namespace RainbowDashDesktop
             e.Handled = true;
         }
 
-        private Point lastPointerPosition;
+        private Point lastPointerPixels;
+        // Pointer thresholds and sprint effects stay in the DPI at the start of the gesture.
+        private Matrix gesturePixelsToDips = Matrix.Identity;
 
-        private Point PointerScreenPosition(MouseEventArgs e)
+        private Point PointerScreenPixels(MouseEventArgs e)
         {
-            Point devicePoint = PointToScreen(e.GetPosition(this));
-            PresentationSource source = PresentationSource.FromVisual(this);
-            lastPointerPosition = source != null && source.CompositionTarget != null ?
-                source.CompositionTarget.TransformFromDevice.Transform(devicePoint) : devicePoint;
-            return lastPointerPosition;
+            Point physical;
+            return DesktopInterop.TryGetCursor(out physical) ? physical : PointToScreen(e.GetPosition(this));
+        }
+
+        private Matrix ScreenPixelsToDips()
+        {
+            double sx, sy;
+            DesktopInterop.TryGetWindowDpiScale(new WindowInteropHelper(this).Handle, PresentationSource.FromVisual(this), out sx, out sy);
+            return new Matrix(1 / sx, 0, 0, 1 / sy, 0, 0);
+        }
+
+        private Point WindowPositionPixels()
+        {
+            Point position;
+            if (DesktopInterop.TryGetWindowPosition(new WindowInteropHelper(this).Handle, out position)) return position;
+            Matrix toPixels = ScreenPixelsToDips();
+            toPixels.Invert();
+            return toPixels.Transform(new Point(Left, Top));
+        }
+
+        private void MoveWindowToPixels(Point position)
+        {
+            if (DesktopInterop.TryMoveWindowToPixels(new WindowInteropHelper(this).Handle, position)) return;
+            Point logical = ScreenPixelsToDips().Transform(position);
+            Left = logical.X;
+            Top = logical.Y;
+        }
+
+        private bool TryRestoreWindowPosition()
+        {
+            if (settings.WindowPixelLeft.HasValue && settings.WindowPixelTop.HasValue)
+            {
+                MoveWindowToPixels(new Point(settings.WindowPixelLeft.Value, settings.WindowPixelTop.Value));
+                return true;
+            }
+            if (Double.IsNaN(settings.Left) || Double.IsNaN(settings.Top)) return false;
+            Left = settings.Left;
+            Top = settings.Top;
+            return true;
         }
 
         private void BeginPointerGesture(MouseButtonEventArgs e, bool allowClick)
@@ -1746,14 +1792,25 @@ namespace RainbowDashDesktop
             if (!pressCaughtSneakRead) CancelEnhancedAction(true);
             gazeFrame = -1;
             if (drag.IsPressed) FinishPointerGesture(false);
-            drag.Begin(PointerScreenPosition(e), new Point(Left, Top), allowClick);
+            Point pointer = PointerScreenPixels(e);
+            gesturePixelsToDips = ScreenPixelsToDips();
+            BeginScreenDrag(pointer, pointer, allowClick);
             if (!petStage.CaptureMouse()) drag.End(false);
+        }
+
+        private void BeginScreenDrag(Point pressPixels, Point currentPixels, bool allowClick)
+        {
+            lastPointerPixels = currentPixels;
+            Point press = gesturePixelsToDips.Transform(pressPixels);
+            Vector displacement = gesturePixelsToDips.Transform(currentPixels - pressPixels);
+            drag.Begin(press, gesturePixelsToDips.Transform(WindowPositionPixels()) - displacement, allowClick);
         }
 
         private bool FinishPointerGesture(bool allowClick)
         {
             if (!drag.IsPressed) return false;
             bool wasDragging = drag.IsDragging;
+            if (wasDragging && allowClick) TrackDrag(lastPointerPixels, interactionClock.ElapsedMilliseconds);
             bool clicked = drag.End(allowClick);
             if (!clicked)
             {
@@ -1770,7 +1827,8 @@ namespace RainbowDashDesktop
                 if (!closing && allowClick && settings.EdgeDockingEnabled && edgeArt.Complete)
                 {
                     EdgeDockTarget target;
-                    if (EdgeDockGeometry.TryFindDock(VisiblePetBounds(), lastPointerPosition, GetEdgeMonitors(), out target, settings.Scale))
+                    Point pointer = ScreenPixelsToDips().Transform(lastPointerPixels);
+                    if (EdgeDockGeometry.TryFindDock(VisiblePetBounds(), pointer, GetEdgeMonitors(), out target, settings.Scale))
                     { EnterDock(target, true); docked = true; }
                 }
                 if (!docked)
@@ -2052,19 +2110,22 @@ namespace RainbowDashDesktop
             if (cursorKnown)
             {
                 Point point = PointFromScreen(physical);
-                PresentationSource source = PresentationSource.FromVisual(this);
-                Point screenPoint = source != null && source.CompositionTarget != null ? source.CompositionTarget.TransformFromDevice.Transform(physical) : physical;
+                Point screenPoint = ScreenPixelsToDips().Transform(physical);
                 if (edgePressed)
                 {
                     if (!DesktopInterop.IsLeftButtonDown())
                     { edgePressed = false; if (edgeCanvas.IsMouseCaptured) edgeCanvas.ReleaseMouseCapture(); }
-                    else TryPullFromEdge(screenPoint);
+                    else TryPullFromEdge(physical);
                 }
                 else if (drag.IsPressed && drag.IsDragging)
                 {
-                    lastPointerPosition = screenPoint;
+                    lastPointerPixels = physical;
                     if (!DesktopInterop.IsLeftButtonDown()) FinishPointerGesture(true);
-                    else { Point moved = drag.Move(screenPoint, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance); Left = moved.X; Top = moved.Y; OnSprintDragSample(screenPoint, now); NotifyRestInteraction(RestAttentionKind.Drag); }
+                    else
+                    {
+                        TrackDrag(physical, now);
+                        NotifyRestInteraction(RestAttentionKind.Drag);
+                    }
                 }
                 bool transparent = settings.TransparentClickThrough && !drag.IsPressed && !edgePressed && !MenuIsOpen() && !IsInteractiveAt(point);
                 DesktopInterop.SetClickThrough(new WindowInteropHelper(this).Handle, transparent);
@@ -2150,7 +2211,7 @@ namespace RainbowDashDesktop
             if (active)
             {
                 if (focusReturn == null)
-                    focusReturn = new FocusReturnPosition { NormalBounds = new Rect(Left, Top, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight)), Dock = dockTarget };
+                    focusReturn = new FocusReturnPosition { ScreenPosition = WindowPositionPixels(), Dock = dockTarget };
                 if (!IsDocked)
                 {
                     EdgeDockTarget target = NearestFocusDock();
@@ -2165,12 +2226,14 @@ namespace RainbowDashDesktop
                     if (previous.Dock != null)
                     {
                         EdgeDockTarget target = EdgeDockGeometry.Resolve(previous.Dock.Edge, previous.Dock.MonitorId,
-                            previous.Dock.Fraction, GetEdgeMonitors(), false, new Point(previous.NormalBounds.X, previous.NormalBounds.Y), settings.Scale);
+                            previous.Dock.Fraction, GetEdgeMonitors(), false, ScreenPixelsToDips().Transform(previous.ScreenPosition), settings.Scale);
                         if (target != null) EnterDock(target, false); else ExpandDock(false);
                     }
                     else
                     {
-                        ExpandDock(false); Left = previous.NormalBounds.Left; Top = previous.NormalBounds.Top; ClampToScreen();
+                        ExpandDock(false);
+                        MoveWindowToPixels(previous.ScreenPosition);
+                        ClampToScreen();
                     }
                 }
             }
@@ -2810,7 +2873,9 @@ namespace RainbowDashDesktop
             if (!IsDocked || e.LeftButton != MouseButtonState.Pressed) return;
             NotifyRestInteraction(RestAttentionKind.Click);
             UserIntervened();
-            edgePressPoint = PointerScreenPosition(e); edgePressed = edgeCanvas.CaptureMouse();
+            gesturePixelsToDips = ScreenPixelsToDips();
+            edgePressPixels = PointerScreenPixels(e);
+            edgePressed = edgeCanvas.CaptureMouse();
             e.Handled = true;
         }
 
@@ -2819,21 +2884,21 @@ namespace RainbowDashDesktop
             if (!IsDocked || !edgePressed) return;
             if (e.LeftButton != MouseButtonState.Pressed)
             { edgePressed = false; if (edgeCanvas.IsMouseCaptured) edgeCanvas.ReleaseMouseCapture(); return; }
-            Point point = PointerScreenPosition(e);
-            if (TryPullFromEdge(point)) e.Handled = true;
+            if (TryPullFromEdge(PointerScreenPixels(e))) e.Handled = true;
         }
 
-        private bool TryPullFromEdge(Point point)
+        private bool TryPullFromEdge(Point screenPixels)
         {
             if (!IsDocked || !edgePressed || dockLeaving) return false;
-            if (EdgeDockGeometry.InwardDistance(dockTarget.Edge, edgePressPoint, point) < EdgeDockGeometry.UndockDistance) return false;
-            Point press = edgePressPoint;
+            Point point = gesturePixelsToDips.Transform(screenPixels);
+            Point pressed = gesturePixelsToDips.Transform(edgePressPixels);
+            if (EdgeDockGeometry.InwardDistance(dockTarget.Edge, pressed, point) < EdgeDockGeometry.UndockDistance) return false;
+            Point press = edgePressPixels;
             DockEdge pulledEdge = dockTarget.Edge;
             NotifyRestInteraction(RestAttentionKind.Drag);
             ExpandDock(false);
             if (enhancedArt.Has(DockActionName(pulledEdge))) StartEnhancedAction(DockActionName(pulledEdge), true);
-            Vector delta = point - press;
-            drag.Begin(press, new Point(Left - delta.X, Top - delta.Y), false);
+            BeginScreenDrag(press, screenPixels, false);
             drag.Move(point, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance);
             dragStartedMs = interactionClock.ElapsedMilliseconds;
             sprintDynamics.BeginDrag(point, dragStartedMs);
@@ -2850,8 +2915,8 @@ namespace RainbowDashDesktop
         private void EdgePointerUp(object sender, MouseButtonEventArgs e)
         {
             if (!edgePressed) return;
-            Point point = PointerScreenPosition(e);
-            bool clicked = (point - edgePressPoint).Length < Math.Max(SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance);
+            Vector displacement = gesturePixelsToDips.Transform(PointerScreenPixels(e) - edgePressPixels);
+            bool clicked = displacement.Length < Math.Max(SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance);
             edgePressed = false;
             if (edgeCanvas.IsMouseCaptured) edgeCanvas.ReleaseMouseCapture();
             if (clicked) ExpandDockAnimated(true);
@@ -2933,25 +2998,27 @@ namespace RainbowDashDesktop
             return new UiSettings();
         }
 
+        private void CaptureWindowPlacement()
+        {
+            Point pixels = focusReturn == null ? WindowPositionPixels() : focusReturn.ScreenPosition;
+            EdgeDockTarget dock = focusReturn == null ? dockTarget : focusReturn.Dock;
+            Point logical = focusReturn != null ? ScreenPixelsToDips().Transform(pixels) :
+                dock != null ? dock.Bounds.TopLeft : new Point(Left, Top);
+            settings.WindowPixelLeft = (int)Math.Round(pixels.X);
+            settings.WindowPixelTop = (int)Math.Round(pixels.Y);
+            settings.Left = logical.X;
+            settings.Top = logical.Y;
+            settings.DockSide = dock == null ? "None" : dock.Edge.ToString();
+            settings.DockMonitor = dock == null ? "" : dock.MonitorId;
+            settings.DockFraction = dock == null ? .5 : dock.Fraction;
+        }
+
         private void SaveSettings()
         {
             if (previewPath != null || previewRest != null || smokeTest || !positioned) return;
             try
             {
-                if (focusReturn != null)
-                {
-                    settings.DockSide = focusReturn.Dock == null ? "None" : focusReturn.Dock.Edge.ToString();
-                    settings.DockMonitor = focusReturn.Dock == null ? "" : focusReturn.Dock.MonitorId;
-                    settings.DockFraction = focusReturn.Dock == null ? .5 : focusReturn.Dock.Fraction;
-                    settings.Left = focusReturn.NormalBounds.Left; settings.Top = focusReturn.NormalBounds.Top;
-                }
-                else if (IsDocked)
-                {
-                    settings.DockSide = dockTarget.Edge.ToString(); settings.DockMonitor = dockTarget.MonitorId;
-                    settings.DockFraction = dockTarget.Fraction;
-                    settings.Left = dockTarget.Bounds.X; settings.Top = dockTarget.Bounds.Y;
-                }
-                else { settings.Left = Left; settings.Top = Top; settings.DockSide = "None"; }
+                CaptureWindowPlacement();
                 Directory.CreateDirectory(App.UserDirectory);
                 File.WriteAllText(System.IO.Path.Combine(App.UserDirectory, SettingsFile), new JavaScriptSerializer().Serialize(settings));
             }

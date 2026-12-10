@@ -41,7 +41,7 @@ namespace RainbowDashDesktop
     {
         private const int GwlExStyle = -20, GwlStyle = -16;
         private const long WsExTransparent = 0x20, WsExToolWindow = 0x00000080, WsExNoActivate = 0x08000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
-        private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200;
+        private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200, SwpNoZOrder = 0x0004;
         [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
@@ -81,6 +81,25 @@ namespace RainbowDashDesktop
             if (!GetCursorPos(out point)) { physicalPixels = new Point(); return false; }
             physicalPixels = new Point(point.X, point.Y); return true;
         }
+        internal static bool TryGetWindowPosition(IntPtr window, out Point screenPixels)
+        {
+            NativeRect bounds;
+            if (window != IntPtr.Zero && GetWindowRect(window, out bounds))
+            {
+                screenPixels = new Point(bounds.Left, bounds.Top);
+                return true;
+            }
+            screenPixels = new Point();
+            return false;
+        }
+
+        internal static bool TryMoveWindowToPixels(IntPtr window, Point screenPixels)
+        {
+            return window != IntPtr.Zero && SetWindowPos(window, IntPtr.Zero,
+                (int)Math.Round(screenPixels.X), (int)Math.Round(screenPixels.Y), 0, 0,
+                SwpNoSize | SwpNoZOrder | SwpNoActivate);
+        }
+
         // Used only while this pet already owns an ongoing pointer gesture. It
         // prevents a background no-activate window losing an outside mouse-up.
         public static bool IsLeftButtonDown() { return (GetAsyncKeyState(1) & 0x8000) != 0; }

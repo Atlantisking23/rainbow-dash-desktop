@@ -214,7 +214,7 @@ namespace RainbowDashDesktop
 
     internal sealed class FocusReturnPosition
     {
-        public Rect NormalBounds;
+        public Point ScreenPosition;
         public EdgeDockTarget Dock;
     }
 }
