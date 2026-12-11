@@ -237,6 +237,33 @@ internal static class SpritePresentationTests
             Check(String.Equals(Path.GetFullPath(resolvedFromCwd), Path.GetFullPath(parentAssets), StringComparison.OrdinalIgnoreCase),
                 "ResolveAssetsDirectory locates working-directory assets when exe directory lacks assets.");
 
+            string incompleteExe = Path.Combine(tmpRoot, "bin");
+            string manifestOnly = Path.Combine(incompleteExe, "assets");
+            Directory.CreateDirectory(manifestOnly);
+            File.WriteAllText(Path.Combine(manifestOnly, "manifest.json"), "{}");
+            string resolvedWithEmptyManifest = PetWindow.ResolveAssetsDirectory(null, incompleteExe, tmpRoot);
+            Check(String.Equals(resolvedWithEmptyManifest, parentAssets, StringComparison.OrdinalIgnoreCase),
+                "Manifest-only directory hid the drawable assets at " + parentAssets + ". Selected: " + resolvedWithEmptyManifest);
+
+            string isolatedExe = Path.Combine(tmpRoot, "isolated", "one", "two", "three");
+            string partialAssets = Path.Combine(isolatedExe, "assets");
+            string remainingFrames = Path.Combine(partialAssets, "frames", "working");
+            Directory.CreateDirectory(remainingFrames);
+            PngBitmapEncoder encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(Solid(10, 20, 30, 255)));
+            string numberedFrame = Path.Combine(remainingFrames, "001.png");
+            using (FileStream stream = File.Create(numberedFrame)) encoder.Save(stream);
+            Check(String.Equals(PetWindow.ResolveAssetsDirectory(null, isolatedExe, null), partialAssets, StringComparison.OrdinalIgnoreCase),
+                "A drawable task PNG sequence identifies a fallback directory when 000.png is missing.");
+            Check(String.Equals(PetWindow.ResolveAssetsDirectory(null, isolatedExe, tmpRoot), parentAssets, StringComparison.OrdinalIgnoreCase),
+                "A task-only directory cannot hide a later directory with awake assets.");
+
+            string idleFrames = Path.Combine(partialAssets, "frames", "idle");
+            Directory.CreateDirectory(idleFrames);
+            File.Copy(numberedFrame, Path.Combine(idleFrames, "001.png"));
+            Check(String.Equals(PetWindow.ResolveAssetsDirectory(null, isolatedExe, tmpRoot), partialAssets, StringComparison.OrdinalIgnoreCase),
+                "A nearer idle PNG sequence takes precedence even when 000.png is missing.");
+
             string explicitOverride = Path.Combine(tmpRoot, "custom-override");
             string resolvedOverride = PetWindow.ResolveAssetsDirectory(explicitOverride, tmpRoot, tmpRoot);
             Check(String.Equals(resolvedOverride, explicitOverride, StringComparison.OrdinalIgnoreCase),
@@ -291,6 +318,39 @@ internal static class SpritePresentationTests
         {
             try { if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true); } catch { }
         }
+    }
+
+    private static void VerifyWorkingGifFallback(string assetsDir)
+    {
+        string fixture = Path.Combine(Path.GetTempPath(), "rd_corrupt_working_ui_" + Guid.NewGuid().ToString("N"));
+        string pngFrames = Path.Combine(fixture, "frames", "working");
+        Directory.CreateDirectory(pngFrames);
+        try
+        {
+            File.Copy(Path.Combine(assetsDir, "idle.gif"), Path.Combine(fixture, "idle.gif"));
+            using (System.Drawing.Bitmap gif = new System.Drawing.Bitmap(11, 13))
+            using (System.Drawing.Graphics graphics = System.Drawing.Graphics.FromImage(gif))
+            {
+                graphics.Clear(System.Drawing.Color.CadetBlue);
+                gif.Save(Path.Combine(fixture, "working.gif"), System.Drawing.Imaging.ImageFormat.Gif);
+            }
+            File.Copy(Path.Combine(assetsDir, "frames", "working", "000.png"), Path.Combine(pngFrames, "000.png"));
+            File.WriteAllText(Path.Combine(pngFrames, "001.png"), "invalid PNG");
+            PetWindow window = new PetWindow(new string[] { "--demo", "--smoke-test", "--preview-state", "working", "--assets-dir", fixture }, null);
+            try
+            {
+                Image sprite = (Image)Field(window, "spriteImage");
+                SpritePresenter presenter = (SpritePresenter)Field(window, "spritePresenter");
+                Check(sprite.Visibility == Visibility.Visible && sprite.Source != null && presenter.Sequence == "state:working",
+                    "A damaged working PNG hid its GIF fallback. Presented sequence: " + presenter.Sequence);
+                Image source = (Image)Field(window, "pony");
+                BitmapSource loaded = source.Source as BitmapSource;
+                Check(loaded != null && loaded.PixelWidth == 11 && loaded.PixelHeight == 13,
+                    "A corrupt later PNG must select the whole working GIF instead of using the preceding PNG alone.");
+            }
+            finally { window.Close(); }
+        }
+        finally { Directory.Delete(fixture, true); }
     }
 
     [STAThread]
@@ -403,6 +463,7 @@ internal static class SpritePresentationTests
                 }
                 finally { try { Directory.Delete(corruptDir, true); } catch { } }
 
+                VerifyWorkingGifFallback(args[0]);
                 Check(Field(window, "monitor") == null && (File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null) == settingsBefore,
                     "Rendering verification starts no account worker and changes no user settings.");
                 Console.WriteLine("PASS SpritePresentationTests " + checks + " checks"); result = 0;

@@ -291,6 +291,42 @@ internal static class Mane5VisitTests
         Check(art.CachedFrameCount == 0, "ReleaseCachedFrames frees all visitor frames after a visit ends.");
     }
 
+    private static void TestMissingVisitFrameKeepsVisitorVisible(string assetsDir)
+    {
+        const string missingKey = "applejack/walk_mug_01";
+        string source = Path.Combine(assetsDir, "visits");
+        string fixture = Path.Combine(Path.GetTempPath(), "rd_missing_visit_frame_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fixture);
+        try
+        {
+            string missingFile = missingKey.Replace('/', Path.DirectorySeparatorChar) + ".png";
+            foreach (string file in Directory.GetFiles(source, "*.png", SearchOption.AllDirectories))
+            {
+                string relative = file.Substring(source.Length + 1);
+                if (relative == missingFile) continue;
+                string copy = Path.Combine(fixture, "visits", relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(copy));
+                File.Copy(file, copy);
+            }
+
+            File.WriteAllText(Path.Combine(fixture, "visits", "applejack", "walk_mug_02.png"), "invalid PNG");
+            Mane5VisitArt art = new Mane5VisitArt(fixture);
+            Check(art.HasVisitor(Mane5Visitor.Applejack), "Applejack can still visit when one intermediate frame is missing.");
+            art.PrepareForVisitor(Mane5Visitor.Applejack);
+            using (Mane5VisitOverlay overlay = new Mane5VisitOverlay(false))
+            {
+                Mane5VisitFrame frame = Mane5VisitTimeline.Evaluate(Mane5Visitor.Applejack, 0.671, false);
+                Check(frame.VisitorSpriteKey == missingKey, "The Applejack test must reach the missing frame.");
+                overlay.Render(frame, art, null, new Rect(100, 100, 304, 242), 1.0, true, false);
+                Check(overlay.RootCanvas.Children.OfType<Image>().Any(image => image.Visibility == Visibility.Visible && image.Source != null),
+                    "Applejack disappeared while playing the missing walk frame.");
+            }
+            Check(Object.ReferenceEquals(art.GetVisitorSprite("applejack/walk_mug_02"), art.GetVisitorSprite("applejack/walk_mug_03")),
+                "A corrupt walk frame uses the nearest decoded frame, even after a neighboring frame also needed a fallback.");
+        }
+        finally { Directory.Delete(fixture, true); }
+    }
+
     private static void TestFluttershyWingPurityAndContinuity(string assetsDir)
     {
         Mane5VisitArt art = new Mane5VisitArt(assetsDir);
@@ -432,6 +468,7 @@ internal static class Mane5VisitTests
             TestLayoutAndMirrorSymmetry();
             TestAssetsAndAllFiveTimelines(assetsDir);
             TestFluttershyWingPurityAndContinuity(assetsDir);
+            TestMissingVisitFrameKeepsVisitorVisible(assetsDir);
             TestPetWindowIntegrationAndNonInterference(assetsDir);
             Console.WriteLine("PASS " + checks + " Mane 5 visit checks");
             return 0;

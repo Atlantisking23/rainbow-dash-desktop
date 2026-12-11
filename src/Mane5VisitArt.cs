@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Windows.Media.Imaging;
 
 namespace RainbowDashDesktop
@@ -9,12 +11,13 @@ namespace RainbowDashDesktop
     // visitor group plus the small shared prop/RD pose subset in memory at once.
     internal sealed class Mane5VisitArt
     {
+        private const int MaxLoopFrames = 12;
         private readonly string rootDir;
         private readonly Dictionary<string, BitmapSource> cache = new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
         private string activeVisitorGroup;
 
         public bool Complete { get; private set; }
-        internal int CachedFrameCount { get { return cache.Count; } }
+        internal int CachedFrameCount { get { return cache.Values.Count(frame => frame != null); } }
 
         public Mane5VisitArt(string assetsDir)
         {
@@ -54,7 +57,26 @@ namespace RainbowDashDesktop
         public BitmapSource GetVisitorSprite(string spriteKey)
         {
             if (String.IsNullOrEmpty(spriteKey)) return null;
-            return LoadCached(spriteKey);
+            BitmapSource frame = LoadCached(spriteKey);
+            if (frame != null) return frame;
+
+            int suffix = spriteKey.LastIndexOf('_') + 1;
+            int index;
+            if (suffix == 0 || spriteKey.Length - suffix != 2 ||
+                !Int32.TryParse(spriteKey.Substring(suffix), NumberStyles.None, CultureInfo.InvariantCulture, out index) ||
+                index >= MaxLoopFrames) return null;
+
+            string prefix = spriteKey.Substring(0, suffix);
+            for (int distance = 1; distance < MaxLoopFrames; distance++)
+            {
+                int previous = index - distance;
+                int next = index + distance;
+                if (previous < 0 && next >= MaxLoopFrames) break;
+                if (previous >= 0) frame = LoadCached(prefix + previous.ToString("00", CultureInfo.InvariantCulture));
+                if (frame == null && next < MaxLoopFrames) frame = LoadCached(prefix + next.ToString("00", CultureInfo.InvariantCulture));
+                if (frame != null) return frame;
+            }
+            return null;
         }
 
         public BitmapSource GetProp(string propKey)
@@ -68,21 +90,30 @@ namespace RainbowDashDesktop
             BitmapSource cached;
             if (cache.TryGetValue(relNoExt, out cached)) return cached;
             string full = Path.Combine(rootDir, relNoExt.Replace('/', Path.DirectorySeparatorChar) + ".png");
-            if (!File.Exists(full)) return null;
+            if (!File.Exists(full))
+            {
+                cache[relNoExt] = null;
+                return null;
+            }
             try
             {
                 BitmapImage bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(Path.GetFullPath(full), UriKind.Absolute);
-                bmp.EndInit();
-                bmp.Freeze();
+                using (FileStream stream = File.OpenRead(full))
+                {
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = stream;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                }
                 cache[relNoExt] = bmp;
                 return bmp;
             }
             catch (Exception ex)
             {
+                if (App.IsFatalRenderFailure(ex)) throw;
                 App.Log("Mane5VisitArt", ex);
+                cache[relNoExt] = null;
                 return null;
             }
         }

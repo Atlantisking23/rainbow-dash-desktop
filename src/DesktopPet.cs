@@ -389,7 +389,8 @@ namespace RainbowDashDesktop
         internal const double NormalHeight = StageHeight + StageMarginTop + StageMarginBottom;
         private const int WmMouseActivate = 0x0021;
         private const int WmDisplayChange = 0x007E;
-        private readonly string[] states = { "idle", "received", "working", "interrupted", "completed", "waiting", "error" };
+        private static readonly string[] states = { "idle", "received", "working", "interrupted", "completed", "waiting", "error" };
+        private static readonly string[] clipStates = states.Concat(new[] { "dragging" }).ToArray();
         private readonly Dictionary<string, AnimationClip> clips = new Dictionary<string, AnimationClip>();
         private readonly Stopwatch interactionClock = Stopwatch.StartNew();
         private readonly Stopwatch transitionClock = new Stopwatch();
@@ -1305,9 +1306,16 @@ namespace RainbowDashDesktop
             List<string> candidates = new List<string>();
             AddAssetsCandidates(candidates, exeDir, 3);
             AddAssetsCandidates(candidates, currentDir, 2);
-            for (int i = 0; i < candidates.Count; i++)
-                if (HasAnyPetAssets(candidates[i])) return candidates[i];
-            return System.IO.Path.Combine(exeDir ?? currentDir ?? "", "assets");
+            string taskOnly = null;
+            foreach (string candidate in candidates)
+            {
+                if (!Directory.Exists(candidate)) continue;
+                if (File.Exists(System.IO.Path.Combine(candidate, "rest", "awake-idle", "000.png")) ||
+                    HasStateAssets(candidate, "idle")) return candidate;
+                if (taskOnly == null && clipStates.Any(state => state != "idle" && HasStateAssets(candidate, state)))
+                    taskOnly = candidate;
+            }
+            return taskOnly ?? System.IO.Path.Combine(exeDir ?? currentDir ?? "", "assets");
         }
 
         private static void AddAssetsCandidates(List<string> candidates, string startDir, int maxParentLevels)
@@ -1327,13 +1335,14 @@ namespace RainbowDashDesktop
             catch { }
         }
 
-        private static bool HasAnyPetAssets(string dir)
+        private static bool HasStateAssets(string assets, string state)
         {
-            if (String.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
-            return File.Exists(System.IO.Path.Combine(dir, "rest", "awake-idle", "000.png")) ||
-                File.Exists(System.IO.Path.Combine(dir, "frames", "idle", "000.png")) ||
-                File.Exists(System.IO.Path.Combine(dir, "idle.gif")) ||
-                File.Exists(System.IO.Path.Combine(dir, "manifest.json"));
+            string directory = System.IO.Path.Combine(assets, "frames", state);
+            if (File.Exists(System.IO.Path.Combine(assets, state + ".gif")) ||
+                File.Exists(System.IO.Path.Combine(directory, "000.png"))) return true;
+            try { return Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.png").Any(); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static double FiniteOrZero(double value, double maxAbs)
@@ -3057,7 +3066,7 @@ namespace RainbowDashDesktop
                 if (File.Exists(manifestPath)) manifest = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(manifestPath)) as IDictionary<string, object>;
             }
             catch (Exception ex) { App.Log("Asset manifest", ex); }
-            foreach (string state in states.Concat(new string[] { "dragging" }))
+            foreach (string state in clipStates)
             {
                 try
                 {
@@ -3065,7 +3074,13 @@ namespace RainbowDashDesktop
                     object stateObject;
                     if (manifest != null && manifest.TryGetValue(state, out stateObject)) quality = QualityHint(stateObject as IDictionary<string, object>);
                     if (!quality.HasValue) quality = QualityHint(manifest);
-                    AnimationClip clip = LoadPngFrames(System.IO.Path.Combine(assets, "frames", state), quality);
+                    AnimationClip clip = null;
+                    try { clip = LoadPngFrames(System.IO.Path.Combine(assets, "frames", state), quality); }
+                    catch (Exception ex)
+                    {
+                        if (App.IsFatalRenderFailure(ex)) throw;
+                        App.Log("PNG animation " + state, ex);
+                    }
                     if (clip == null || clip.Frames.Count == 0) clip = LoadGif(System.IO.Path.Combine(assets, state + ".gif"), quality);
                     if (clip != null && clip.Frames.Count > 0)
                     { ConfigurePlayback(clip, state, manifest); clips[state] = clip; }
@@ -3192,7 +3207,10 @@ namespace RainbowDashDesktop
                 BitmapImage bitmap = new BitmapImage();
                 bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 if (decodeWidth > 0) bitmap.DecodePixelWidth = decodeWidth;
-                bitmap.UriSource = new Uri(files[i], UriKind.Absolute); bitmap.EndInit(); bitmap.Freeze();
+                using (FileStream stream = File.OpenRead(files[i]))
+                {
+                    bitmap.StreamSource = stream; bitmap.EndInit(); bitmap.Freeze();
+                }
                 int delay = 100;
                 if (delays != null && i < delays.Length) { try { delay = Convert.ToInt32(delays[i], CultureInfo.InvariantCulture); } catch { } }
                 delay = Math.Max(clip.HighQuality ? 10 : 20, Math.Min(5000, delay));
