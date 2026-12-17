@@ -33,8 +33,8 @@ namespace RainbowDashDesktop
         public const double CornerMargin = 64;
         public const double PeekDistance = 12;
         public const double UndockDistance = 64;
-        private const double SidePoseExtent = 96;
-        private const double SideViewportHeight = 112;
+        private const double SidePoseExtent = 126;
+        private const double SideViewportHeight = 136;
         private const double Epsilon = 0.01;
 
         public static bool IsSide(DockEdge edge) { return edge == DockEdge.Left || edge == DockEdge.Right; }
@@ -45,8 +45,8 @@ namespace RainbowDashDesktop
         public static Size CompactSize(DockEdge edge, double sideScale = 1)
         {
             if (IsSide(edge)) return new Size(SidePoseSize(sideScale) - PeekExtent(edge, sideScale), SideViewportHeight * sideScale);
-            if (edge == DockEdge.Top) return new Size(88, 88);
-            if (edge == DockEdge.Bottom) return new Size(88, 56);
+            if (edge == DockEdge.Top) return new Size(114, 114);
+            if (edge == DockEdge.Bottom) return new Size(118, 102);
             return new Size(0, 0);
         }
 

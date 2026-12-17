@@ -706,7 +706,7 @@ namespace RainbowDashDesktop
 
             SprintFrame sprint = sprintDynamics.Sample(now, settings.SpeedEffects, reduced);
             if (drag.IsDragging) lastContrailFacesRight = drag.FacesRight;
-            else if (PatrolInProgress && patrolRoute != null) lastContrailFacesRight = patrolRoute.FacesRight;
+            else if (PatrolInProgress && patrolRoute != null) lastContrailFacesRight = patrolRoute.FacesRightAt(now);
 
             sprintRotate.Angle = drag.IsDragging || PatrolInProgress || Math.Abs(sprint.BankAngleDeg) > 0.05
                 ? sprint.BankAngleDeg
@@ -715,7 +715,7 @@ namespace RainbowDashDesktop
             bool contrailVisible = RenderContrail(sprint, lastContrailFacesRight);
             bool rainboomFacesRight = drag.IsDragging
                 ? drag.FacesRight
-                : (PatrolInProgress && patrolRoute != null ? patrolRoute.FacesRight : false);
+                : (PatrolInProgress && patrolRoute != null ? patrolRoute.FacesRightAt(now) : false);
             bool rainboomVisible = RenderRainboom(sprint.RainboomProgress, rainboomFacesRight, sprint.BankAngleDeg);
             rainbowFx.BackCanvas.Visibility = contrailVisible || rainboomVisible ? Visibility.Visible : Visibility.Collapsed;
             rainbowFx.FrontCanvas.Visibility = rainboomVisible ? Visibility.Visible : Visibility.Collapsed;

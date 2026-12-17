@@ -42,6 +42,7 @@ namespace RainbowDashDesktop
         private const int GwlExStyle = -20, GwlStyle = -16;
         private const long WsExTransparent = 0x20, WsExToolWindow = 0x00000080, WsExNoActivate = 0x08000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
         private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200, SwpNoZOrder = 0x0004;
+        private static readonly IntPtr HwndTopMost = new IntPtr(-1);
         [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
@@ -151,6 +152,15 @@ namespace RainbowDashDesktop
             if (targetWindow == IntPtr.Zero || insertAfterWindow == IntPtr.Zero || targetWindow == insertAfterWindow ||
                 !IsWindow(targetWindow) || !IsWindow(insertAfterWindow)) return false;
             return SetWindowPos(targetWindow, insertAfterWindow, 0, 0, 0, 0,
+                SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
+        }
+
+        internal static bool BringToTopmostNoActivate(IntPtr ownWindow)
+        {
+            uint process;
+            if (ownWindow == IntPtr.Zero || !IsWindow(ownWindow) || GetWindowThreadProcessId(ownWindow, out process) == 0 ||
+                process != (uint)Process.GetCurrentProcess().Id) return false;
+            return SetWindowPos(ownWindow, HwndTopMost, 0, 0, 0, 0,
                 SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
         }
 

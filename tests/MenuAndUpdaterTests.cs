@@ -366,6 +366,15 @@ internal static class MenuAndUpdaterTests
             Check(quotaHeaders.SequenceEqual(new string[] { "刷新额度", "查看额度详情", "显示 / 隐藏额度圆环" }),
                 "Quota submenu groups refresh, details, and show/hide ring.");
 
+            MenuItem behaviorMenu = topItems.Single(m => (string)m.Header == "行为与陪伴");
+            MenuItem[] behaviorItems = behaviorMenu.Items.OfType<MenuItem>().ToArray();
+            MenuItem walkRangeMenu = behaviorItems.Single(m => (string)m.Header == "行走范围");
+            MenuItem flightRangeMenu = behaviorItems.Single(m => (string)m.Header == "飞行范围");
+            Check(behaviorItems.Any(m => (string)m.Header == "待机时自由走动与飞行") &&
+                walkRangeMenu.Items.OfType<MenuItem>().Count() == 4 &&
+                flightRangeMenu.Items.OfType<MenuItem>().Count() == 4,
+                "Behavior submenu exposes autonomous roaming toggle plus 4-tier Walk and Flight range selectors.");
+
             MenuItem windowMenu = topItems.Single(m => (string)m.Header == "窗口与显示");
             string[] windowHeaders = windowMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
             Check(windowHeaders.Contains("专注模式") &&
@@ -377,8 +386,9 @@ internal static class MenuAndUpdaterTests
                 windowHeaders.Contains("保持置顶") &&
                 windowHeaders.Contains("透明空白可以点穿") &&
                 windowHeaders.Contains("拖到边缘时躲藏") &&
-                windowHeaders.Contains("全屏时自动收边"),
-                "Window & Display submenu groups all window, docking, scale, and accessibility controls.");
+                windowHeaders.Contains("全屏时自动收边") &&
+                windowHeaders.Contains("开机自动启动"),
+                "Window & Display submenu groups all window, docking, scale, auto-start, and accessibility controls.");
 
             var monitors = (IList<EdgeMonitor>)Call(window, "GetEdgeMonitors");
             if (monitors != null && monitors.Count > 0)

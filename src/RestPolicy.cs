@@ -12,6 +12,8 @@ namespace RainbowDashDesktop
     internal sealed class RestController
     {
         public const long DefaultSleepDelayMs = 300000;
+        public const long AutoNapMinMs = 5 * 60 * 1000;
+        public const long AutoNapMaxMs = 10 * 60 * 1000;
         public const long FallDurationMs = 1200;
         public const long WakeDurationMs = 1000;
         public const long DragWakeDurationMs = 200;
@@ -24,6 +26,7 @@ namespace RainbowDashDesktop
 
         public RestStage Stage { get; private set; }
         public long SleepDelayMs { get; private set; }
+        public long AutoWakeDelayMs { get; private set; }
         public long PhaseStartedAt { get; private set; }
         public long PhaseDuration { get; private set; }
         public long PhaseAgeMs { get { return lastNow - PhaseStartedAt; } }
@@ -57,6 +60,14 @@ namespace RainbowDashDesktop
             SleepDelayMs = delay;
             if (delay == 0 && !ManualSleepRequested && Stage != RestStage.Awake) BeginWake(now, false);
             else if (wasDisabled && delay > 0 && IsQuiet) quietSince = now;
+            AdvanceCore(now);
+        }
+
+        // 0 means never auto-wake from automatic naps. Manual naps ignore AutoWakeDelayMs.
+        public void ConfigureAutoWake(long durationMs, long nowMs)
+        {
+            long now = Clock(nowMs);
+            AutoWakeDelayMs = Math.Max(0, durationMs);
             AdvanceCore(now);
         }
 
@@ -173,6 +184,11 @@ namespace RainbowDashDesktop
                 PhaseStartedAt += PhaseDuration;
                 PhaseDuration = 0;
                 Stage = RestStage.Sleeping;
+            }
+
+            if (Stage == RestStage.Sleeping && !ManualSleepRequested && AutoWakeDelayMs > 0 && now - PhaseStartedAt >= AutoWakeDelayMs)
+            {
+                BeginWake(now, false);
             }
 
             if (Stage == RestStage.Awake && (ManualSleepRequested ||

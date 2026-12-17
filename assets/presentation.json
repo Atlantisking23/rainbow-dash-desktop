@@ -273,6 +273,14 @@
       "offsetX": 0,
       "offsetY": 0,
       "note": "Dedicated 24-frame forward brohoof punch rigged from canon completed frames."
+    },
+    "walk:stroll": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Dedicated 8-frame taskbar walk cycle calibrated to shared 512px groundline matching rest:awake-idle."
     }
   }
 }

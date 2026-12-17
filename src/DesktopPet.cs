@@ -111,7 +111,9 @@ namespace RainbowDashDesktop
     internal sealed partial class UiSettings
     {
         public UiSettings() { }
-        public bool AutonomousPatrol;
+        public bool AutonomousPatrol = true;
+        public string WalkRange = "long";
+        public string FlightRange = "long";
         public double Left = Double.NaN;
         public double Top = Double.NaN;
         public int? WindowPixelLeft;
@@ -128,6 +130,8 @@ namespace RainbowDashDesktop
         public bool NearbyGaze = true;
         public bool PersonalityActions = true;
         public int SleepDelayMinutes = 5;
+        public bool PointerWakesSleep = false;
+        public bool AutoWakeFromNap = true;
     }
 
     internal sealed class AnimationClip
@@ -510,6 +514,8 @@ namespace RainbowDashDesktop
         private bool manualPreviewLoop;
         private string paintedState;
         private readonly DragInteractionController drag = new DragInteractionController();
+        private bool dragUsesGlobalPointer;
+        private long lastTopmostRefreshAt;
         private long dragStartedMs;
         private double hoverStarted = -100;
         private double lastHoverStarted = -100;
@@ -603,6 +609,7 @@ namespace RainbowDashDesktop
             settings = LoadSettings();
             if (previewPath != null || smokeTest || previewRest != null || previewTank) settings = new UiSettings();
             rest.Configure(settings.SleepDelayMinutes * 60000L, interactionClock.ElapsedMilliseconds);
+            ConfigureAutoNapWake(interactionClock.ElapsedMilliseconds);
 
             Title = "云宝 · Codex / Gemini / DeepSeek 桌宠";
             WindowStyle = WindowStyle.None;
@@ -633,6 +640,7 @@ namespace RainbowDashDesktop
                 spriteAppearance = new SpriteAppearance(null);
             }
             restArt = new RestArt(assets);
+            walkArt = new WalkArt(assets);
             focus.SetManual(settings.ManualFocus || previewFocus);
             playback = new NaturalPlaybackController(clips, null);
             // Previews are self-contained and must not start account/network workers.
@@ -650,7 +658,11 @@ namespace RainbowDashDesktop
             stage.MouseLeftButtonDown += PetPointerDown;
             stage.MouseMove += PetPointerMove;
             stage.MouseLeftButtonUp += PetPointerUp;
-            stage.LostMouseCapture += delegate { FinishPointerGesture(false); };
+            stage.LostMouseCapture += delegate
+            {
+                if (drag.IsPressed && (!dragUsesGlobalPointer || !DesktopInterop.IsLeftButtonDown()))
+                    FinishPointerGesture(false);
+            };
             stack.Children.Add(stage);
 
             Ellipse shadow = new Ellipse
@@ -779,7 +791,7 @@ namespace RainbowDashDesktop
             edgeCanvas.MouseLeftButtonDown += EdgePointerDown;
             edgeCanvas.MouseMove += EdgePointerMove;
             edgeCanvas.MouseLeftButtonUp += EdgePointerUp;
-            edgeCanvas.LostMouseCapture += delegate { edgePressed = false; };
+            edgeCanvas.LostMouseCapture += delegate { if (!DesktopInterop.IsLeftButtonDown()) edgePressed = false; };
             root.ContextMenu = BuildContextMenu();
             ApplyScaleAndCollapse();
             ApplyState(previewRest != null ? "idle" : demo ? (previewState ?? "working") : "idle");
@@ -791,7 +803,7 @@ namespace RainbowDashDesktop
             SourceInitialized += WindowSourceInitialized;
             Loaded += WindowLoaded;
             LocationChanged += delegate { SyncRainbowFxPlacement(); SyncMane5VisitPlacement(); if (positioned && !closing && previewPath == null && !smokeTest && !PatrolInProgress) { saveTimer.Stop(); saveTimer.Start(); } };
-            interactionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+            interactionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
             interactionTimer.Tick += delegate { UpdateInteraction(); };
             IsVisibleChanged += delegate { OnPetVisibilityChanged(); };
             Closing += delegate { closing = true; DisposeResources(); };
@@ -1172,6 +1184,8 @@ namespace RainbowDashDesktop
                         wokeFromSleeping = false;
                         idleExpressions.OnWokeFromSleep(now);
                         OnMane5WokeFromSleep(now);
+                        ConfigureAutoNapWake(now);
+                        SchedulePatrolAfterWake(now);
                     }
                     gaze.Reset(now);
                     gazeFrame = -1;
@@ -1422,6 +1436,7 @@ namespace RainbowDashDesktop
             BitmapSource source = null;
             string family = null;
             bool mirror = false, softenCels = false;
+            bool inwardFacesRight = PreferredInwardFacesRight();
             AnimationClip clip;
             if (drag.IsDragging && clips.TryGetValue("dragging", out clip))
             {
@@ -1435,7 +1450,7 @@ namespace RainbowDashDesktop
             {
                 source = enhancedArt.Get("sleep-roll", Math.Max(0, enhancedFrame));
                 family = "enhanced:sleep-roll";
-                mirror = true;
+                mirror = !inwardFacesRight;
             }
             else if (TryGetMane5VisitRdFrame(now, out source, out family, out mirror)) { }
             else if (EffectiveRestPreview != null || rest.Stage != RestStage.Awake || playback.VisualState == "idle" && !overlay)
@@ -1445,32 +1460,32 @@ namespace RainbowDashDesktop
                 { name = "awake-idle"; source = EffectiveRestPreview != null && previewRestFrame >= 0 ? restPony.Source as BitmapSource : restArt.Get(name, restIdle.Sample(now)); }
                 else source = restPony.Source as BitmapSource;
                 family = name == "sleeping" ? "state:idle" : "rest:" + name;
-                mirror = true;
+                mirror = !inwardFacesRight;
                 softenCels = name == "fall-asleep" || name == "wake-up";
             }
             else if (overlay)
             {
                 source = enhancedArt.Get(enhancedName, Math.Max(0, enhancedFrame));
                 family = "enhanced:" + enhancedName;
-                mirror = enhancedName == "sleep-roll";
+                mirror = (enhancedName == "sleep-roll") ^ inwardFacesRight;
             }
             else if (clips.TryGetValue(playback.VisualState ?? "", out clip) && index >= 0 && index < clip.Frames.Count)
-            { source = clip.Frames[index]; family = "state:" + playback.VisualState; mirror = clip.MirrorHorizontal; }
+            { source = clip.Frames[index]; family = "state:" + playback.VisualState; mirror = clip.MirrorHorizontal ^ inwardFacesRight; }
 
             if (ReducedMotionActive) ApplyReducedMotionPose(ref source, ref family);
             if (source == null)
             {
                 BitmapSource fallbackAwake = restArt != null ? restArt.Get("awake-idle", 0) : null;
                 if (fallbackAwake != null)
-                { source = fallbackAwake; family = "rest:awake-idle"; mirror = true; softenCels = false; }
+                { source = fallbackAwake; family = "rest:awake-idle"; mirror = !inwardFacesRight; softenCels = false; }
                 else if (clips.TryGetValue("idle", out clip) && clip.Frames.Count > 0)
-                { source = clip.Frames[0]; family = "state:idle"; mirror = clip.MirrorHorizontal; softenCels = false; }
+                { source = clip.Frames[0]; family = "state:idle"; mirror = clip.MirrorHorizontal ^ inwardFacesRight; softenCels = false; }
                 else
                 {
                     foreach (KeyValuePair<string, AnimationClip> pair in clips)
                     {
                         if (pair.Value != null && pair.Value.Frames.Count > 0)
-                        { source = pair.Value.Frames[0]; family = "state:" + pair.Key; mirror = pair.Value.MirrorHorizontal; softenCels = false; break; }
+                        { source = pair.Value.Frames[0]; family = "state:" + pair.Key; mirror = pair.Value.MirrorHorizontal ^ inwardFacesRight; softenCels = false; break; }
                     }
                 }
             }
@@ -1654,7 +1669,11 @@ namespace RainbowDashDesktop
             else if (EffectiveRestPreview == "awake") label = "清醒待机";
             else if (Mane5VisitStatusOverride() != null) label = Mane5VisitStatusOverride();
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "idle")
-                label = DateTime.UtcNow < hoverTextUntil ? "云宝在这儿" : focusSprint.IsRunning ? focusSprint.FormatStatusLabel(interactionClock.ElapsedMilliseconds) : "清醒待机";
+                label = DateTime.UtcNow < hoverTextUntil ? "云宝在这儿"
+                    : focusSprint.IsRunning ? focusSprint.FormatStatusLabel(interactionClock.ElapsedMilliseconds)
+                    : PatrolInProgress && patrolRoute != null
+                        ? (patrolRoute.IsWalk ? (patrolRoute.IsPausedAt(interactionClock.ElapsedMilliseconds) ? "东张西望" : "四处逛逛") : "空中巡游")
+                    : "清醒待机";
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "working" && snapshot != null && snapshot.ActiveTasks > 1)
                 label = "正在处理 · " + snapshot.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个任务";
             if (statusText.Text != label) statusText.Text = label;
@@ -1720,15 +1739,20 @@ namespace RainbowDashDesktop
         {
             lastPointerPixels = PointerScreenPixels(e);
             bool hadPress = drag.IsPressed;
+            bool clicked = HandlePetClickRelease();
+            if (hadPress || clicked) e.Handled = true;
+        }
+
+        private bool HandlePetClickRelease()
+        {
             bool clicked = FinishPointerGesture(true);
-            if (hadPress) e.Handled = true;
-            if (!clicked) return;
+            if (!clicked) return false;
             if (pressCaughtSneakRead)
-            { pressCaughtSneakRead = false; e.Handled = true; return; }
+            { pressCaughtSneakRead = false; return true; }
             if (pressWokePet || rest.Stage != RestStage.Awake)
-            { pressWokePet = false; NotifyRestInteraction(RestAttentionKind.Click); e.Handled = true; return; }
-            if (TryHandleBrohoofClick(interactionClock.ElapsedMilliseconds)) { e.Handled = true; return; }
-            if (TryPlayPetTouch()) { e.Handled = true; return; }
+            { pressWokePet = false; NotifyRestInteraction(RestAttentionKind.Click); return true; }
+            if (TryHandleBrohoofClick(interactionClock.ElapsedMilliseconds)) return true;
+            if (TryPlayPetTouch()) return true;
             AnimationClip receipt;
             if (clips.TryGetValue("received", out receipt))
             {
@@ -1738,7 +1762,15 @@ namespace RainbowDashDesktop
                 ApplyState("received", true); UpdateStatusText(lastSnapshot);
                 statusPill.ToolTip = "轻点互动 · 稍后恢复真实任务状态";
             }
-            e.Handled = true;
+            return true;
+        }
+
+        private void ConfigureAutoNapWake(long now)
+        {
+            long delay = !demo && !smokeTest && previewPath == null && settings.AutoWakeFromNap
+                ? patrolTiming.Next((int)RestController.AutoNapMinMs, (int)RestController.AutoNapMaxMs + 1)
+                : 0;
+            rest.ConfigureAutoWake(delay, now);
         }
 
         private Point lastPointerPixels;
@@ -1803,8 +1835,10 @@ namespace RainbowDashDesktop
             if (drag.IsPressed) FinishPointerGesture(false);
             Point pointer = PointerScreenPixels(e);
             gesturePixelsToDips = ScreenPixelsToDips();
+            dragUsesGlobalPointer = true;
             BeginScreenDrag(pointer, pointer, allowClick);
-            if (!petStage.CaptureMouse()) drag.End(false);
+            if (settings.KeepOnTop) DesktopInterop.BringToTopmostNoActivate(new WindowInteropHelper(this).Handle);
+            petStage.CaptureMouse();
         }
 
         private void BeginScreenDrag(Point pressPixels, Point currentPixels, bool allowClick)
@@ -1817,7 +1851,8 @@ namespace RainbowDashDesktop
 
         private bool FinishPointerGesture(bool allowClick)
         {
-            if (!drag.IsPressed) return false;
+            if (!drag.IsPressed) { dragUsesGlobalPointer = false; return false; }
+            dragUsesGlobalPointer = false;
             bool wasDragging = drag.IsDragging;
             if (wasDragging && allowClick) TrackDrag(lastPointerPixels, interactionClock.ElapsedMilliseconds);
             bool clicked = drag.End(allowClick);
@@ -2118,6 +2153,7 @@ namespace RainbowDashDesktop
             }
             if (cursorKnown)
             {
+                IntPtr handle = new WindowInteropHelper(this).Handle;
                 Point point = PointFromScreen(physical);
                 Point screenPoint = ScreenPixelsToDips().Transform(physical);
                 if (edgePressed)
@@ -2126,24 +2162,37 @@ namespace RainbowDashDesktop
                     { edgePressed = false; if (edgeCanvas.IsMouseCaptured) edgeCanvas.ReleaseMouseCapture(); }
                     else TryPullFromEdge(physical);
                 }
-                else if (drag.IsPressed && drag.IsDragging)
+                else if (drag.IsPressed && (drag.IsDragging || dragUsesGlobalPointer))
                 {
                     lastPointerPixels = physical;
-                    if (!DesktopInterop.IsLeftButtonDown()) FinishPointerGesture(true);
-                    else
+                    if (!DesktopInterop.IsLeftButtonDown())
                     {
-                        TrackDrag(physical, now);
+                        if (drag.IsDragging) FinishPointerGesture(true);
+                        else HandlePetClickRelease();
+                    }
+                    else if (TrackDrag(physical, now))
+                    {
                         NotifyRestInteraction(RestAttentionKind.Drag);
+                        AdvanceAnimation();
+                        UpdateStatusText(lastSnapshot);
                     }
                 }
-                bool transparent = settings.TransparentClickThrough && !drag.IsPressed && !edgePressed && !MenuIsOpen() && !IsInteractiveAt(point);
-                DesktopInterop.SetClickThrough(new WindowInteropHelper(this).Handle, transparent);
                 Rect area = VisiblePetBounds();
                 Point global = new Point(Left + point.X, Top + point.Y);
                 double dx = Math.Max(area.Left - global.X, Math.Max(0, global.X - area.Right));
                 double dy = Math.Max(area.Top - global.Y, Math.Max(0, global.Y - area.Bottom));
                 double distance = Math.Sqrt(dx * dx + dy * dy);
-                ObserveRestPointer(screenPoint, distance <= 140, now);
+                bool insideWindow = point.X >= 0 && point.Y >= 0 && point.X < ActualWidth && point.Y < ActualHeight;
+                bool nearBody = insideWindow && !area.IsEmpty && area.Width > 0 && area.Height > 0 && distance <= 18.0;
+                bool transparent = settings.TransparentClickThrough && !drag.IsPressed && !edgePressed && !MenuIsOpen() && !IsInteractiveAt(point) && !nearBody;
+                DesktopInterop.SetClickThrough(handle, transparent);
+                if (!demo && !smokeTest && settings.KeepOnTop && !focus.IsActive && !MenuIsOpen() &&
+                    (nearBody || now - lastTopmostRefreshAt >= 2000))
+                {
+                    DesktopInterop.BringToTopmostNoActivate(handle);
+                    lastTopmostRefreshAt = now;
+                }
+                if (settings.PointerWakesSleep) ObserveRestPointer(screenPoint, distance <= 140, now);
                 if (!demo && !smokeTest && !drag.IsPressed && !IsDocked && !focus.IsActive &&
                     enhancedAction.Active && enhancedAction.Name == "sneak-read" && !sneakReadCaught)
                 {
@@ -2482,6 +2531,32 @@ namespace RainbowDashDesktop
             restMenu.Items.Add(BuildPreviewTankMenuItem());
             restMenu.Items.Add(new Separator());
             restMenu.Items.Add(sleepDelay);
+            MenuItem autoWakeItem = new MenuItem {
+                Header = "小睡 5–10 分钟后自动醒来", IsCheckable = true, IsChecked = settings.AutoWakeFromNap,
+                ToolTip = "自动打盹 5 到 10 分钟后会自己醒来伸懒腰并继续自由活动；手动让云宝睡觉不受限制。"
+            };
+            autoWakeItem.Click += delegate
+            {
+                settings.AutoWakeFromNap = autoWakeItem.IsChecked;
+                ConfigureAutoNapWake(interactionClock.ElapsedMilliseconds);
+                SaveSettings();
+            };
+            MenuItem pointerWakeItem = new MenuItem {
+                Header = "鼠标路过时打断或唤醒睡觉", IsCheckable = true, IsChecked = settings.PointerWakesSleep,
+                ToolTip = "默认关闭，打游戏时鼠标扫过不会惊醒云宝；点击、拖动或收到新任务时仍会唤醒。"
+            };
+            pointerWakeItem.Click += delegate
+            {
+                settings.PointerWakesSleep = pointerWakeItem.IsChecked;
+                SaveSettings();
+            };
+            restMenu.SubmenuOpened += delegate
+            {
+                autoWakeItem.IsChecked = settings.AutoWakeFromNap;
+                pointerWakeItem.IsChecked = settings.PointerWakesSleep;
+            };
+            restMenu.Items.Add(autoWakeItem);
+            restMenu.Items.Add(pointerWakeItem);
             menu.Items.Add(restMenu);
 
             MenuItem behaviorMenu = new MenuItem { Header = "行为与陪伴" };
@@ -2490,15 +2565,21 @@ namespace RainbowDashDesktop
             MenuItem lowFrequency = new MenuItem { Header = "待机时偶尔做小动作", IsCheckable = true, IsChecked = settings.PersonalityActions };
             lowFrequency.Click += delegate { settings.PersonalityActions = lowFrequency.IsChecked; SaveSettings(); };
             MenuItem patrolItem = BuildPatrolMenu();
+            MenuItem walkRangeMenu = BuildWalkRangeMenu();
+            MenuItem flightRangeMenu = BuildFlightRangeMenu();
             behaviorMenu.SubmenuOpened += delegate
             {
                 nearby.IsChecked = settings.NearbyGaze;
                 lowFrequency.IsChecked = settings.PersonalityActions;
                 patrolItem.IsChecked = settings.AutonomousPatrol;
+                SyncRangeSubmenuChecks(walkRangeMenu, PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(settings.WalkRange)));
+                SyncRangeSubmenuChecks(flightRangeMenu, PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(settings.FlightRange)));
             };
             behaviorMenu.Items.Add(nearby);
             behaviorMenu.Items.Add(lowFrequency);
             behaviorMenu.Items.Add(patrolItem);
+            behaviorMenu.Items.Add(walkRangeMenu);
+            behaviorMenu.Items.Add(flightRangeMenu);
             AddRainbowPersonaBehaviorItems(behaviorMenu);
             AddMane5BehaviorMenuItems(behaviorMenu);
             behaviorMenu.Items.Add(new Separator());
@@ -2556,6 +2637,8 @@ namespace RainbowDashDesktop
             windowMenu.Items.Add(clickThrough);
             windowMenu.Items.Add(dockEnabled);
             windowMenu.Items.Add(autoFocus);
+            windowMenu.Items.Add(new Separator());
+            windowMenu.Items.Add(BuildAutoStartMenuItem(windowMenu));
             menu.Items.Add(windowMenu);
 
             menu.Items.Add(new Separator());
@@ -2884,7 +2967,9 @@ namespace RainbowDashDesktop
             UserIntervened();
             gesturePixelsToDips = ScreenPixelsToDips();
             edgePressPixels = PointerScreenPixels(e);
-            edgePressed = edgeCanvas.CaptureMouse();
+            edgePressed = true;
+            if (settings.KeepOnTop) DesktopInterop.BringToTopmostNoActivate(new WindowInteropHelper(this).Handle);
+            edgeCanvas.CaptureMouse();
             e.Handled = true;
         }
 
@@ -2907,16 +2992,13 @@ namespace RainbowDashDesktop
             NotifyRestInteraction(RestAttentionKind.Drag);
             ExpandDock(false);
             if (enhancedArt.Has(DockActionName(pulledEdge))) StartEnhancedAction(DockActionName(pulledEdge), true);
+            dragUsesGlobalPointer = true;
             BeginScreenDrag(press, screenPixels, false);
             drag.Move(point, SystemParameters.MinimumHorizontalDragDistance, SystemParameters.MinimumVerticalDragDistance);
             dragStartedMs = interactionClock.ElapsedMilliseconds;
             sprintDynamics.BeginDrag(point, dragStartedMs);
             manualState = null; manualInteraction = false;
-            if (!petStage.CaptureMouse())
-            {
-                drag.End(false); ClampToScreen(); SaveSettings();
-                Poll(); AdvanceAnimation(); UpdateStatusText(lastSnapshot); return true;
-            }
+            petStage.CaptureMouse();
             Poll(); AdvanceAnimation(); UpdateStatusText(lastSnapshot);
             return true;
         }
@@ -2999,6 +3081,8 @@ namespace RainbowDashDesktop
                         if (loaded.BreakReminderMinutes != 0 && loaded.BreakReminderMinutes != 45 && loaded.BreakReminderMinutes != 60 && loaded.BreakReminderMinutes != 90)
                             loaded.BreakReminderMinutes = 60;
                         loaded.VisitorFrequency = Mane5VisitScheduler.FrequencyKey(Mane5VisitScheduler.ParseFrequency(loaded.VisitorFrequency));
+                        loaded.WalkRange = PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(loaded.WalkRange));
+                        loaded.FlightRange = PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(loaded.FlightRange));
                         return loaded;
                     }
                 }

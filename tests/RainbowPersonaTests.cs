@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Shapes = System.Windows.Shapes;
 using RainbowDashDesktop;
 
@@ -408,10 +409,149 @@ internal static class RainbowPersonaTests
             normalRoute.VerticalOffset(1000 + PetPatrolRoute.TakeoffLeadMs + (PetPatrolRoute.DurationMs - PetPatrolRoute.TakeoffLeadMs) / 2),
             "Fast swoop reaches a higher arc than normal patrol.");
 
+        PetPatrolRoute walkRight = PetPatrolRoute.PlanWalk(win, work, 2000, 1, 220);
+        Check(walkRight != null && walkRight.IsWalk && !walkRight.FastSwoop && walkRight.FacesRight &&
+            walkRight.Landing.X > walkRight.Start.X + 100 &&
+            walkRight.EffectiveDurationMs >= PetPatrolRoute.MinWalkDurationMs &&
+            walkRight.EffectiveDurationMs <= PetPatrolRoute.MaxWalkDurationMs,
+            "PlanWalk plans a bounded horizontal stroll to the right.");
+        Check(Math.Abs(walkRight.VerticalOffset(2000)) < 0.001 &&
+            Math.Abs(walkRight.VerticalOffset(2000 + walkRight.EffectiveDurationMs / 2)) < 0.001 &&
+            Math.Abs(walkRight.VerticalOffset(2000 + walkRight.EffectiveDurationMs)) < 0.001,
+            "Walk patrol keeps hooves planted with zero vertical lift.");
+        Point walkStart = walkRight.Position(2000);
+        Point walkQuarter = walkRight.Position(2000 + walkRight.EffectiveDurationMs / 4);
+        Point walkMid = walkRight.Position(2000 + walkRight.EffectiveDurationMs / 2);
+        Point walkEnd = walkRight.Position(2000 + walkRight.EffectiveDurationMs);
+        Check(walkStart.X < walkQuarter.X && walkQuarter.X < walkMid.X && walkMid.X < walkEnd.X &&
+            Math.Abs(walkEnd.X - walkRight.Landing.X) < 0.01,
+            "Walk patrol moves monotonically from start to landing.");
+
+        PetPatrolRoute shortWalk = PetPatrolRoute.PlanWalk(win, work, 2000, 1, 120);
+        PetPatrolRoute longWalk = PetPatrolRoute.PlanWalk(win, work, 2000, 1, 280);
+        Check(shortWalk != null && longWalk != null && longWalk.EffectiveDurationMs > shortWalk.EffectiveDurationMs,
+            "Longer strolls take proportionally longer at steady stride speed.");
+
+        Rect winNearRight = new Rect(1560, 780, 304, 242);
+        PetPatrolRoute bounceLeft = PetPatrolRoute.PlanWalk(winNearRight, work, 3000, 1, 200);
+        Check(bounceLeft != null && bounceLeft.IsWalk && !bounceLeft.FacesRight && bounceLeft.Landing.X < bounceLeft.Start.X,
+            "Walk patrol turns back left when near the right work-area edge.");
+        Rect winNearLeft = new Rect(30, 780, 304, 242);
+        PetPatrolRoute bounceRight = PetPatrolRoute.PlanWalk(winNearLeft, work, 3000, -1, 200);
+        Check(bounceRight != null && bounceRight.IsWalk && bounceRight.FacesRight && bounceRight.Landing.X > bounceRight.Start.X,
+            "Walk patrol turns back right when near the left work-area edge.");
+
+        Rect leftEdgeWin = new Rect(40, 760, 304, 242);
+        PetPatrolRoute walkShort = PetPatrolRoute.PlanWalk(leftEdgeWin, work, 4000, PatrolRangePreset.Short, 1, 9999);
+        PetPatrolRoute walkMed = PetPatrolRoute.PlanWalk(leftEdgeWin, work, 4000, PatrolRangePreset.Medium, 1, 9999);
+        PetPatrolRoute walkLong = PetPatrolRoute.PlanWalk(leftEdgeWin, work, 4000, PatrolRangePreset.Long, 1, 9999);
+        PetPatrolRoute walkFull = PetPatrolRoute.PlanWalk(leftEdgeWin, work, 4000, PatrolRangePreset.Full, 1, 9999);
+        Check(walkShort != null && walkMed != null && walkLong != null && walkFull != null &&
+            (walkShort.Landing.X - walkShort.Start.X) < (walkMed.Landing.X - walkMed.Start.X) &&
+            (walkMed.Landing.X - walkMed.Start.X) < (walkLong.Landing.X - walkLong.Start.X) &&
+            (walkLong.Landing.X - walkLong.Start.X) < (walkFull.Landing.X - walkFull.Start.X) &&
+            (walkFull.Landing.X - walkFull.Start.X) >= 1200,
+            "Walk range presets scale smoothly from short strolls up to full cross-screen walks.");
+        Check(walkFull.WalkFrameDurationMs < walkShort.WalkFrameDurationMs,
+            "Faster full-screen walks tighten frame cadence to prevent hoof slipping.");
+
+        PetPatrolRoute flyShort = PetPatrolRoute.PlanFlight(leftEdgeWin, work, 5000, false, PatrolRangePreset.Short, 1, 1.0, 0.1);
+        PetPatrolRoute flyMed = PetPatrolRoute.PlanFlight(leftEdgeWin, work, 5000, false, PatrolRangePreset.Medium, 1, 1.0, 0.1);
+        PetPatrolRoute flyLong = PetPatrolRoute.PlanFlight(leftEdgeWin, work, 5000, true, PatrolRangePreset.Long, 1, 1.0, 0.1);
+        PetPatrolRoute flyFull = PetPatrolRoute.PlanFlight(leftEdgeWin, work, 5000, true, PatrolRangePreset.Full, 1, 1.0, 0.1);
+        Check(flyShort != null && flyMed != null && flyLong != null && flyFull != null &&
+            (flyShort.Landing.X - flyShort.Start.X) < (flyMed.Landing.X - flyMed.Start.X) &&
+            (flyMed.Landing.X - flyMed.Start.X) < (flyLong.Landing.X - flyLong.Start.X) &&
+            (flyLong.Landing.X - flyLong.Start.X) < (flyFull.Landing.X - flyFull.Start.X) &&
+            (flyFull.Landing.X - flyFull.Start.X) >= 1200 &&
+            (flyFull.Start.Y - flyFull.Landing.Y) > 400,
+            "Flight range presets scale from short hops to bold diagonal cross-screen soaring.");
+        long flyMidTime = 5000 + PetPatrolRoute.TakeoffLeadMs + (flyFull.EffectiveDurationMs - PetPatrolRoute.TakeoffLeadMs) / 2;
+        Point flyMidPos = flyFull.Position(flyMidTime);
+        double linearMidY = (flyFull.Start.Y + flyFull.Landing.Y) * 0.5;
+        Check(flyMidPos.Y < linearMidY - 50.0 && flyMidPos.Y >= work.Top &&
+            flyFull.VerticalOffset(flyMidTime) >= -34.5 && flyFull.VerticalOffset(flyMidTime) <= 0,
+            "Bold flight arcs lift the window cleanly inside work area while keeping local sprite lift unclipped.");
+
+        Size petSize = new Size(304, 242);
+        Point middleCursor = new Point((flyFull.Start.X + flyFull.Landing.X) * 0.5, 500);
+        Point landingCursor = new Point(flyFull.Landing.X + 120, flyFull.Landing.Y + 120);
+        Check(!flyFull.ConflictsWithPointer(petSize, middleCursor) && flyFull.ConflictsWithPointer(petSize, landingCursor),
+            "Long flights avoid landing on the pointer without getting blocked by a mid-screen cursor.");
+        Check(PetPatrolRoute.ParseRange("short") == PatrolRangePreset.Short &&
+            PetPatrolRoute.ParseRange("medium") == PatrolRangePreset.Medium &&
+            PetPatrolRoute.ParseRange("long") == PatrolRangePreset.Long &&
+            PetPatrolRoute.ParseRange("full") == PatrolRangePreset.Full &&
+            PetPatrolRoute.ParseRange("invalid") == PatrolRangePreset.Long,
+            "Patrol range parser normalizes all four presets and defaults unknown values to Long.");
+
+        Check(PetPatrolRoute.ShouldFaceRightForPosition(120, 304, work, false) &&
+            !PetPatrolRoute.ShouldFaceRightForPosition(1450, 304, work, true) &&
+            PetPatrolRoute.ShouldFaceRightForPosition(808, 304, work, true) &&
+            !PetPatrolRoute.ShouldFaceRightForPosition(808, 304, work, false),
+            "Screen-half inward facing faces right on left half, left on right half, and keeps deadzone stability at midline.");
+
+        Rect midDeskWin = new Rect(300, 500, 304, 242);
+        PetPatrolRoute curvedWalk = PetPatrolRoute.PlanWalkPattern(midDeskWin, work, 6000, PatrolRangePreset.Long,
+            WalkPathPattern.CurvedArc, 1, 600, -1, 0, false, 0);
+        Point curvedMid = curvedWalk.Position(6000 + curvedWalk.EffectiveDurationMs / 2);
+        double curvedChordY = (curvedWalk.Start.Y + curvedWalk.Landing.Y) * 0.5;
+        Check(curvedWalk != null && Math.Abs(curvedMid.Y - curvedChordY) > 25.0 &&
+            curvedMid.Y >= work.Top && curvedMid.Y <= work.Bottom - midDeskWin.Height,
+            "CurvedArc walk bows smoothly away from a straight horizontal line inside work area.");
+
+        PetPatrolRoute sCurveWalk = PetPatrolRoute.PlanWalkPattern(midDeskWin, work, 6000, PatrolRangePreset.Long,
+            WalkPathPattern.SCurve, 1, 640, -1, 0, false, 0);
+        Point sQ1 = sCurveWalk.Position(6000 + sCurveWalk.EffectiveDurationMs / 4);
+        Point sQ3 = sCurveWalk.Position(6000 + (sCurveWalk.EffectiveDurationMs * 3) / 4);
+        double sLin1 = sCurveWalk.Start.Y + (sCurveWalk.Landing.Y - sCurveWalk.Start.Y) * 0.25;
+        double sLin3 = sCurveWalk.Start.Y + (sCurveWalk.Landing.Y - sCurveWalk.Start.Y) * 0.75;
+        Check(sCurveWalk != null && (sQ1.Y - sLin1) * (sQ3.Y - sLin3) < -200.0,
+            "SCurve walk bends to opposite vertical sides in first and second halves.");
+
+        PetPatrolRoute diagWalk = PetPatrolRoute.PlanWalkPattern(midDeskWin, work, 6000, PatrolRangePreset.Long,
+            WalkPathPattern.DiagonalDrift, 1, 560, -1, -220, false, 0);
+        Check(diagWalk != null && Math.Abs(diagWalk.Landing.Y - diagWalk.Start.Y) > 100.0,
+            "DiagonalDrift walk explores across vertical desktop coordinates rather than staying on one Y rail.");
+
+        PetPatrolRoute pauseWalk = PetPatrolRoute.PlanWalkPattern(midDeskWin, work, 6000, PatrolRangePreset.Long,
+            WalkPathPattern.MultiWaypointPause, 1, 620, -1, -120, true, 1000);
+        long pauseEarly = 6000 + pauseWalk.PauseStartAgeMs + 100;
+        long pauseLate = 6000 + pauseWalk.PauseEndAgeMs - 100;
+        long leg1Mid = 6000 + pauseWalk.PauseStartAgeMs / 2;
+        long leg2Mid = 6000 + pauseWalk.PauseEndAgeMs + (pauseWalk.EffectiveDurationMs - pauseWalk.PauseEndAgeMs) / 2;
+        Check(pauseWalk != null && pauseWalk.HasMidPause &&
+            pauseWalk.IsPausedAt(pauseEarly) && pauseWalk.IsPausedAt(pauseLate) &&
+            !pauseWalk.IsPausedAt(leg1Mid) && !pauseWalk.IsPausedAt(leg2Mid) &&
+            Math.Abs(pauseWalk.Position(pauseEarly).X - pauseWalk.MidWaypoint.X) < 0.01 &&
+            Math.Abs(pauseWalk.Position(pauseLate).Y - pauseWalk.MidWaypoint.Y) < 0.01 &&
+            pauseWalk.FacesRightAt(leg1Mid) && !pauseWalk.FacesRightAt(leg2Mid) &&
+            pauseWalk.PauseFacesRight(pauseEarly) && !pauseWalk.PauseFacesRight(pauseLate),
+            "MultiWaypointPause pauses cleanly at waypoint, looks toward upcoming reversed direction, and turns around on leg 2.");
+
+        PetPatrolRoute waveFlight = PetPatrolRoute.PlanFlightStyle(midDeskWin, work, 7000, true, PatrolRangePreset.Long,
+            FlightPathStyle.WaveSwoop, 1, 0.8, 0.5);
+        long wQ1 = 7000 + PetPatrolRoute.TakeoffLeadMs + (waveFlight.EffectiveDurationMs - PetPatrolRoute.TakeoffLeadMs) / 4;
+        long wQ3 = 7000 + PetPatrolRoute.TakeoffLeadMs + ((waveFlight.EffectiveDurationMs - PetPatrolRoute.TakeoffLeadMs) * 3) / 4;
+        Point wp1 = waveFlight.Position(wQ1), wp3 = waveFlight.Position(wQ3);
+        double wChord1 = waveFlight.Start.Y + (waveFlight.Landing.Y - waveFlight.Start.Y) * 0.25;
+        double wChord3 = waveFlight.Start.Y + (waveFlight.Landing.Y - waveFlight.Start.Y) * 0.75;
+        Check(waveFlight != null && (wp1.Y - wChord1) * (wp3.Y - wChord3) < -200.0,
+            "WaveSwoop flight traces a dynamic dive-and-climb S-wave across the desktop.");
+
+        PetPatrolRoute loopFlight = PetPatrolRoute.PlanFlightStyle(midDeskWin, work, 7000, true, PatrolRangePreset.Long,
+            FlightPathStyle.LoopingSweep, 1, 0.85, 0.25);
+        long loopEarly = 7000 + PetPatrolRoute.TakeoffLeadMs + (loopFlight.EffectiveDurationMs - PetPatrolRoute.TakeoffLeadMs) / 5;
+        long loopLate = 7000 + PetPatrolRoute.TakeoffLeadMs + ((loopFlight.EffectiveDurationMs - PetPatrolRoute.TakeoffLeadMs) * 4) / 5;
+        Check(loopFlight != null && loopFlight.FacesRightAt(loopEarly) && !loopFlight.FacesRightAt(loopLate),
+            "LoopingSweep flight sweeps outward and banks back around with dynamic mid-air facing.");
+
         JavaScriptSerializer serializer = new JavaScriptSerializer();
         UiSettings legacy = serializer.Deserialize<UiSettings>("{\"QuotaCollapsed\":true}");
-        Check(legacy.CharacterLines && legacy.SpeedEffects && legacy.QuotaCollapsed,
-            "Legacy settings JSON defaults CharacterLines and SpeedEffects to true.");
+        Check(legacy.CharacterLines && legacy.SpeedEffects && legacy.QuotaCollapsed &&
+            legacy.AutonomousPatrol && !legacy.PointerWakesSleep && legacy.AutoWakeFromNap &&
+            legacy.WalkRange == "long" && legacy.FlightRange == "long",
+            "Legacy settings JSON defaults idle-game patrol, bold walk/flight ranges, auto-wake, and non-interrupting mouse sweep cleanly.");
     }
 
     private static int TestUiIntegration(string assetsDir)
@@ -625,6 +765,51 @@ internal static class RainbowPersonaTests
                     ((Canvas)Field(tankWindow, "tankGroup")).Visibility == Visibility.Visible,
                     "--preview-tank displays the hovering Tank easter egg.");
                 tankWindow.Close();
+
+                WalkArt walkArt = (WalkArt)Field(window, "walkArt");
+                SpriteAppearance appearance = (SpriteAppearance)Field(window, "spriteAppearance");
+                Check(walkArt != null && walkArt.Complete, "WalkArt loads all 8 walk frames cleanly.");
+                AppearanceProfile walkProfile = appearance.Profile("walk:stroll");
+                Check(Math.Abs(walkProfile.Scale - 1.0) < 0.001 && Math.Abs(walkProfile.AnchorY - 480.0) < 0.001,
+                    "presentation.json defines walk:stroll grounded at anchorY=480.");
+                byte[] px = new byte[4];
+                for (int wi = 0; wi < WalkArt.FrameCount; wi++)
+                {
+                    BitmapSource raw = walkArt.Get(wi);
+                    Check(raw != null && raw.PixelWidth == 512 && raw.PixelHeight == 512,
+                        "Walk frame " + wi + " is 512x512.");
+                    if (wi == 0 || wi == 4)
+                    {
+                        raw.CopyPixels(new Int32Rect(294, 402, 1, 1), px, 4, 0);
+                        Check(px[3] == 0, "Walk frame " + wi + " has transparent enclosed leg gap.");
+                    }
+                    BitmapSource preparedRight = appearance.Prepare(raw, "walk:stroll", false);
+                    BitmapSource preparedLeft = appearance.Prepare(raw, "walk:stroll", true);
+                    Check(preparedRight != null && preparedRight.PixelWidth == SpriteAppearance.CanvasWidth &&
+                        SpriteAppearance.HasOpaquePixels(preparedRight) &&
+                        preparedLeft != null && SpriteAppearance.HasOpaquePixels(preparedLeft),
+                        "Walk frame " + wi + " prepares cleanly for both left and right facing.");
+                }
+                IntPtr windowHandle = new WindowInteropHelper(window).Handle;
+                DesktopInterop.BringToTopmostNoActivate(windowHandle);
+                Check(windowHandle != IntPtr.Zero, "BringToTopmostNoActivate succeeds on a live PetWindow handle.");
+
+                double savedLeft = window.Left;
+                Call(window, "ApplyState", "idle", true);
+                Rect primaryWork = SystemParameters.WorkArea;
+                window.Left = primaryWork.Left + 40;
+                Call(window, "PresentSprite", 80000L);
+                bool leftHalfRight = (bool)Call(window, "PreferredInwardFacesRight");
+                bool leftHalfIdleMirror = (bool)Field(window, "petTouchPoseMirror");
+                string idleFamily = (string)Field(window, "petTouchPoseFamily");
+                window.Left = primaryWork.Right - window.ActualWidth - 40;
+                Call(window, "PresentSprite", 80200L);
+                bool rightHalfRight = (bool)Call(window, "PreferredInwardFacesRight");
+                bool rightHalfIdleMirror = (bool)Field(window, "petTouchPoseMirror");
+                window.Left = savedLeft;
+                Call(window, "PresentSprite", 80400L);
+                Check(idleFamily == "rest:awake-idle" && leftHalfRight && !leftHalfIdleMirror && !rightHalfRight && rightHalfIdleMirror,
+                    "Live PetWindow faces right on the left half of the screen and left on the right half (family=" + idleFamily + ").");
 
                 Check((File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null) == settingsBefore,
                     "RainbowPersona UI tests leave user settings unchanged.");

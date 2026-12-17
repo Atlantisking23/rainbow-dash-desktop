@@ -25,12 +25,12 @@ internal static class EdgeDockingTests
             EdgeDockTarget target;
             Check(Dock(new Rect(10, 400, 240, 180), one, out target) && target.Edge == DockEdge.Left,
                 "A released pony ten DIP from the left work edge docks left.");
-            Check(At(target.Bounds, 0, 434, 84, 112), "Left dock owns an 84 by 112 DIP hit window.");
-            Check(Dock(new Rect(1660, 400, 240, 180), one, out target) && target.Edge == DockEdge.Right && At(target.Bounds, 1836, 434, 84, 112),
+            Check(At(target.Bounds, 0, 422, 114, 136), "Left dock owns a 114 by 136 DIP hit window.");
+            Check(Dock(new Rect(1660, 400, 240, 180), one, out target) && target.Edge == DockEdge.Right && At(target.Bounds, 1806, 422, 114, 136),
                 "Right snap includes the exact twenty DIP threshold and stays inside work area.");
-            Check(Dock(new Rect(700, 8, 240, 180), one, out target) && target.Edge == DockEdge.Top && At(target.Bounds, 776, 0, 88, 88),
-                "Top docking keeps a horizontal 88 by 88 DIP viewport for the entire inverted head.");
-            Check(Dock(new Rect(700, 850, 240, 180), one, out target) && target.Edge == DockEdge.Bottom && At(target.Bounds, 776, 984, 88, 56),
+            Check(Dock(new Rect(700, 8, 240, 180), one, out target) && target.Edge == DockEdge.Top && At(target.Bounds, 763, 0, 114, 114),
+                "Top docking keeps a horizontal 114 by 114 DIP viewport for the entire inverted head.");
+            Check(Dock(new Rect(700, 850, 240, 180), one, out target) && target.Edge == DockEdge.Bottom && At(target.Bounds, 761, 938, 118, 102),
                 "Bottom docking uses the taskbar work edge rather than the physical screen bottom.");
             Check(!Dock(new Rect(20.1, 400, 240, 180), one, out target), "A pony farther than twenty DIP is not magnetically pulled to the edge.");
             Check(!Dock(new Rect(500, 400, 240, 180), one, out target), "Ordinary interior positions remain undocked.");
@@ -53,7 +53,7 @@ internal static class EdgeDockingTests
 
             Check(Dock(new Rect(8, 4, 240, 180), one, out target) && target.Edge == DockEdge.Top,
                 "A corner release chooses only the nearer of its two edges.");
-            Check(Close(target.Bounds.Left, 84), "The along-edge position follows the opaque pony center.");
+            Check(Close(target.Bounds.Left, 71), "The along-edge position follows the opaque pony center.");
             Check(Dock(new Rect(2, 2, 50, 50), one, out target) && target.Edge == DockEdge.Left && Close(target.Bounds.Top, 64),
                 "An exact corner tie has a stable single edge and reserves sixty-four DIP at the corner.");
             Check(Dock(new Rect(2, 1000, 30, 30), one, out target) && target.Edge == DockEdge.Left && Close(target.Bounds.Bottom, 976),
@@ -70,15 +70,15 @@ internal static class EdgeDockingTests
                 "Right hover grows toward the screen interior.");
             EdgeDockTarget rightLarge = EdgeDockGeometry.Resolve(DockEdge.Right, "main", 0.5, one, false, 1.25);
             EdgeDockTarget rightLargePeek = EdgeDockGeometry.Resolve(DockEdge.Right, "main", 0.5, one, true, 1.25);
-            Check(At(rightLarge.Bounds, 1815, 450, 105, 140) && At(rightLargePeek.Bounds, 1800, 450, 120, 140),
-                "At 125%, the right hover exposes the full 120 DIP pose while retaining its edge and height.");
+            Check(At(rightLarge.Bounds, 1777.5, 435, 142.5, 170) && At(rightLargePeek.Bounds, 1762.5, 435, 157.5, 170),
+                "At 125%, the right hover exposes the full 157.5 DIP pose while retaining its edge and height.");
             Check(EdgeDockGeometry.TryFindDock(new Rect(1660, 400, 240, 180), new Point(1900, 490), one, out target, 1.25) &&
-                At(target.Bounds, 1815, 420, 105, 140), "A scaled drag release keeps its visible center and saves a matching side target.");
+                At(target.Bounds, 1777.5, 405, 142.5, 170), "A scaled drag release keeps its visible center and saves a matching side target.");
             EdgeDockTarget top = EdgeDockGeometry.Resolve(DockEdge.Top, "main", 0.5, one, false);
             EdgeDockTarget topPeek = EdgeDockGeometry.Resolve(DockEdge.Top, "main", 0.5, one, true);
-            Check(Close(topPeek.Bounds.Top, 0) && At(topPeek.Bounds, 916, 0, 88, 100),
+            Check(Close(topPeek.Bounds.Top, 0) && At(topPeek.Bounds, 903, 0, 114, 126),
                 "Top hover grows downward while preserving horizontal alignment.");
-            Check(At(EdgeDockGeometry.Resolve(DockEdge.Top, "main", 0.5, one, true, 1.25).Bounds, 916, 0, 88, 100),
+            Check(At(EdgeDockGeometry.Resolve(DockEdge.Top, "main", 0.5, one, true, 1.25).Bounds, 903, 0, 114, 126),
                 "Increasing the side pose scale leaves the top dock viewport the same.");
             EdgeDockTarget bottom = EdgeDockGeometry.Resolve(DockEdge.Bottom, "main", 0.5, one, false);
             EdgeDockTarget bottomPeek = EdgeDockGeometry.Resolve(DockEdge.Bottom, "main", 0.5, one, true);
@@ -99,9 +99,9 @@ internal static class EdgeDockingTests
             Check(!Dock(new Rect(1680, 300, 240, 160), partial, out target), "A partial seam suppresses the overlapping section.");
             Check(Dock(new Rect(1680, 800, 240, 160), partial, out target) && target.Edge == DockEdge.Right,
                 "The exposed section below a partial seam remains available.");
-            Rect nearPartialSeam = new Rect(1680, 626, 240, 80);
+            Rect nearPartialSeam = new Rect(1680, 636, 240, 80);
             Check(Dock(nearPartialSeam, partial, out target) && target.Edge == DockEdge.Right &&
-                !EdgeDockGeometry.TryFindDock(nearPartialSeam, new Point(1900, 666), partial, out target, 1.25),
+                !EdgeDockGeometry.TryFindDock(nearPartialSeam, new Point(1900, 676), partial, out target, 1.25),
                 "The taller scaled side window is refused when it would overlap a partial monitor seam.");
             List<EdgeMonitor> stacked = new List<EdgeMonitor> { Monitor("lower", 0, 0, 1920, 1080), Monitor("upper", 0, -1080, 1920, 1080) };
             Check(!Dock(new Rect(700, 0, 240, 180), stacked, out target), "Vertical monitor seams are suppressed as well.");
@@ -128,7 +128,7 @@ internal static class EdgeDockingTests
                 "A corrupt fraction restores at the safe center.");
             List<EdgeMonitor> tiny = new List<EdgeMonitor> { Monitor("tiny", 0, 0, 160, 160) };
             restored = EdgeDockGeometry.Resolve(DockEdge.Top, "tiny", 1, tiny, false);
-            Check(At(restored.Bounds, 36, 0, 88, 88), "A tiny work area centers the pet instead of generating inverted corner limits.");
+            Check(At(restored.Bounds, 23, 0, 114, 114), "A tiny work area centers the pet instead of generating inverted corner limits.");
             Check(EdgeDockGeometry.Resolve(DockEdge.None, "main", 0, one, false) == null &&
                 EdgeDockGeometry.Resolve((DockEdge)99, "main", 0, one, false) == null,
                 "Invalid persisted edges do not create a dock window.");
@@ -136,7 +136,7 @@ internal static class EdgeDockingTests
                 !Dock(Rect.Empty, one, out target), "Unavailable monitors and missing opaque bounds fail safely.");
 
             Rect expanded = EdgeDockGeometry.UndockBounds(left, new Size(304, 304), one);
-            Check(At(expanded, 12, left.Bounds.Top + 56 - 152, 304, 304), "Clicking a left dock unfolds a full pet inside its work area.");
+            Check(At(expanded, 12, left.Bounds.Top + 68 - 152, 304, 304), "Clicking a left dock unfolds a full pet inside its work area.");
             expanded = EdgeDockGeometry.UndockBounds(top, new Size(304, 304), one);
             Check(Close(expanded.Top, 12) && main.WorkArea.Contains(expanded), "A top dock unfolds downward onto the screen.");
             expanded = EdgeDockGeometry.UndockBounds(bottom, new Size(304, 304), one);

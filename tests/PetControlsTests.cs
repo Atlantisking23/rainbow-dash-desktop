@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 using RainbowDashDesktop;
 
 internal static class PetControlsTests
@@ -92,6 +94,8 @@ internal static class PetControlsTests
                 Check(window.IsVisible && !Property(window, "IsDocked"),
                     "Finding the hidden pet finishes expanding it with normal motion enabled.");
 
+                TestWindowsAutoStart(window);
+
                 Console.WriteLine("PASS PetControlsTests " + checks + " checks");
                 result = 0;
             }
@@ -100,5 +104,51 @@ internal static class PetControlsTests
         };
         app.Run(window);
         return result;
+    }
+
+    private static void TestWindowsAutoStart(PetWindow window)
+    {
+        Check(WindowsAutoStart.FormatCommand(@"C:\My Folder\RainbowDash.exe") == "\"C:\\My Folder\\RainbowDash.exe\"",
+            "FormatCommand quotes executable paths containing spaces.");
+        Check(WindowsAutoStart.ExtractExecutablePath("\"C:\\My Folder\\RainbowDash.exe\" --demo") == @"C:\My Folder\RainbowDash.exe" &&
+            WindowsAutoStart.ExtractExecutablePath(@"C:\Tools\RainbowDash.exe") == @"C:\Tools\RainbowDash.exe",
+            "ExtractExecutablePath parses quoted and unquoted Windows Run commands.");
+
+        string testSubKey = @"Software\RainbowDashDesktop\TestAutoStart_" + Guid.NewGuid().ToString("N");
+        string tempDir = Path.Combine(Path.GetTempPath(), "rd-autostart-test-" + Guid.NewGuid().ToString("N"));
+        string fakeExeA = Path.Combine(tempDir, "Space Folder", "RainbowDash.exe");
+        string fakeExeB = Path.Combine(tempDir, "Moved Folder", "RainbowDash.exe");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fakeExeA));
+            Directory.CreateDirectory(Path.GetDirectoryName(fakeExeB));
+            File.WriteAllText(fakeExeA, "stub-a");
+            File.WriteAllText(fakeExeB, "stub-b");
+
+            string err;
+            Check(!WindowsAutoStart.IsEnabled(testSubKey, fakeExeA), "Unregistered auto-start key reports disabled.");
+            Check(WindowsAutoStart.TrySetEnabled(testSubKey, fakeExeA, true, out err) && err == null,
+                "Enabling auto-start writes cleanly to the isolated HKCU test key.");
+            Check(WindowsAutoStart.IsEnabled(testSubKey, fakeExeA), "Enabled auto-start matches the current executable path.");
+            Check(!WindowsAutoStart.IsEnabled(testSubKey, fakeExeB),
+                "A moved executable path reports disabled until updated.");
+            Check(WindowsAutoStart.TrySetEnabled(testSubKey, fakeExeB, true, out err) &&
+                WindowsAutoStart.IsEnabled(testSubKey, fakeExeB) && !WindowsAutoStart.IsEnabled(testSubKey, fakeExeA),
+                "Re-enabling from a new location updates the startup target cleanly.");
+            Check(WindowsAutoStart.TrySetEnabled(testSubKey, fakeExeB, false, out err) &&
+                !WindowsAutoStart.IsEnabled(testSubKey, fakeExeB),
+                "Disabling auto-start deletes the startup registry value.");
+            Check(!WindowsAutoStart.TrySetEnabled(testSubKey, Path.Combine(tempDir, "missing.exe"), true, out err) &&
+                !String.IsNullOrEmpty(err),
+                "Missing executable path is rejected cleanly without writing a broken startup entry.");
+
+            bool demoWrite = (bool)typeof(PetWindow).GetMethod("SetAutoStartEnabled", Hidden).Invoke(window, new object[] { true });
+            Check(!demoWrite, "Demo/smoke-test windows never modify the real Windows startup registry.");
+        }
+        finally
+        {
+            try { Registry.CurrentUser.DeleteSubKeyTree(testSubKey, false); } catch { }
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
     }
 }

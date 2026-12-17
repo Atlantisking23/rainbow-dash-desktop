@@ -323,6 +323,28 @@ internal static class RestPolicyTests
             Check(requestClock.Stage == RestStage.Falling && requestClock.PhaseStartedAt == 2000 && requestClock.PhaseAgeMs == 0,
                 "Backwards request time cannot rewind or restart manual settling.");
 
+            RestController autoLoop = new RestController(0);
+            autoLoop.ConfigureAutoWake(RestController.AutoNapMinMs, 0);
+            autoLoop.Advance(RestController.DefaultSleepDelayMs);
+            autoLoop.Advance(RestController.DefaultSleepDelayMs + RestController.FallDurationMs);
+            Check(autoLoop.Stage == RestStage.Sleeping, "Idle pet settles into automatic nap before auto-wake timer starts.");
+            long sleepStart = autoLoop.PhaseStartedAt;
+            autoLoop.Advance(sleepStart + RestController.AutoNapMinMs - 1);
+            Check(autoLoop.Stage == RestStage.Sleeping, "Automatic nap stays asleep right up to its scheduled wake duration.");
+            autoLoop.Advance(sleepStart + RestController.AutoNapMinMs);
+            Check(autoLoop.Stage == RestStage.Waking && autoLoop.PhaseDuration == RestController.WakeDurationMs,
+                "Automatic nap wakes smoothly on its own once the 5-10 minute nap finishes.");
+            autoLoop.Advance(sleepStart + RestController.AutoNapMinMs + RestController.WakeDurationMs);
+            Check(autoLoop.Stage == RestStage.Awake && autoLoop.WakeCompletedVersion == 1,
+                "Auto-waking returns cleanly to awake idle so the autonomous cycle can repeat.");
+
+            RestController manualNotAutoWoken = new RestController(0);
+            manualNotAutoWoken.ConfigureAutoWake(RestController.AutoNapMinMs, 0);
+            manualNotAutoWoken.RequestSleep(1000);
+            manualNotAutoWoken.Advance(1000 + RestController.FallDurationMs + RestController.AutoNapMaxMs * 2);
+            Check(manualNotAutoWoken.Stage == RestStage.Sleeping && manualNotAutoWoken.ManualSleepRequested,
+                "Deliberate manual sleep is never cut short by the autonomous nap auto-wake timer.");
+
             Console.WriteLine("PASS " + count + " rest policy checks"); return 0;
         }
         catch (Exception error) { Console.WriteLine(error); return 1; }

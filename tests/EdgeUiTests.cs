@@ -123,9 +123,9 @@ internal static class EdgeUiTests
                 {
                     Call(window, "EnterDock", scaledSide, false); window.UpdateLayout();
                     Size native = NativeSize(window);
-                    Near(native.Width, 105, "Side compact width follows 125% pet scale");
-                    Near(native.Height, 140, "Side compact height follows 125% pet scale");
-                    Near(image.Width, 120, "Side artwork follows 125% pet scale");
+                    Near(native.Width, 142.5, "Side compact width follows 125% pet scale");
+                    Near(native.Height, 170, "Side compact height follows 125% pet scale");
+                    Near(image.Width, 157.5, "Side artwork follows 125% pet scale");
                     Call(window, "ExpandDock", false); window.UpdateLayout();
                 }
                 settings.ReduceMotion = false;

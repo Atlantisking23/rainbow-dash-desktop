@@ -237,12 +237,13 @@ namespace RainbowDashDesktop
             }
 
             long age = Math.Max(0, now - petTouchStarted);
+            bool inwardFacesRight = PreferredInwardFacesRight();
             if (petTouchReaction == PetTouchReaction.AwakeBlink && age < 290)
             {
                 int frame = age < 50 ? 2 : age < 120 ? 3 : age < 195 ? 4 : 5;
                 source = restArt.Get("awake-idle", frame);
                 family = "rest:awake-idle";
-                mirror = true;
+                mirror = !inwardFacesRight;
             }
             else if (petTouchReaction == PetTouchReaction.Feathers && age < FeatherCelEnds[FeatherCelEnds.Length - 1])
             {
@@ -250,6 +251,7 @@ namespace RainbowDashDesktop
                 while (age >= FeatherCelEnds[frame]) frame++;
                 source = enhancedArt.Get("preen", frame);
                 family = "enhanced:preen";
+                mirror = inwardFacesRight;
             }
             else if (petTouchReaction == PetTouchReaction.ReadingBlink && age < 240)
             {
@@ -259,7 +261,7 @@ namespace RainbowDashDesktop
                     int frame = reading.BlinkFrames[age < 55 ? 0 : age < 145 ? 1 : 2];
                     if (frame >= 0 && frame < reading.Frames.Count) source = reading.Frames[frame];
                     family = "state:working";
-                    mirror = reading.MirrorHorizontal;
+                    mirror = reading.MirrorHorizontal ^ inwardFacesRight;
                 }
             }
             else if (petTouchReaction == PetTouchReaction.ReadingPeek && age < 900)
@@ -267,7 +269,7 @@ namespace RainbowDashDesktop
                 int frame = age < 180 ? 1 : age < 720 ? 2 : 5;
                 source = enhancedArt.Get("gaze-working", frame);
                 family = "enhanced:gaze-working";
-                mirror = false;
+                mirror = inwardFacesRight;
             }
             else if (petTouchReaction == PetTouchReaction.Greeting)
             {
@@ -277,7 +279,7 @@ namespace RainbowDashDesktop
                     int frame = greeting.FrameIndexAt(age, false);
                     if (frame >= 0 && frame < greeting.Frames.Count) source = greeting.Frames[frame];
                     family = "state:received";
-                    mirror = greeting.MirrorHorizontal;
+                    mirror = greeting.MirrorHorizontal ^ inwardFacesRight;
                 }
             }
 
