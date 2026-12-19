@@ -368,12 +368,20 @@ internal static class MenuAndUpdaterTests
 
             MenuItem behaviorMenu = topItems.Single(m => (string)m.Header == "行为与陪伴");
             MenuItem[] behaviorItems = behaviorMenu.Items.OfType<MenuItem>().ToArray();
+            MenuItem idleStanceMenu = behaviorItems.Single(m => (string)m.Header == "待机姿态");
             MenuItem walkRangeMenu = behaviorItems.Single(m => (string)m.Header == "行走范围");
             MenuItem flightRangeMenu = behaviorItems.Single(m => (string)m.Header == "飞行范围");
             Check(behaviorItems.Any(m => (string)m.Header == "待机时自由走动与飞行") &&
+                idleStanceMenu.Items.OfType<MenuItem>().Count() == 4 &&
                 walkRangeMenu.Items.OfType<MenuItem>().Count() == 4 &&
                 flightRangeMenu.Items.OfType<MenuItem>().Count() == 4,
-                "Behavior submenu exposes autonomous roaming toggle plus 4-tier Walk and Flight range selectors.");
+                "Behavior submenu exposes IdleStance 4-mode selector, autonomous roaming toggle, plus 4-tier Walk and Flight range selectors.");
+
+            MenuItem interactMenu = topItems.Single(m => (string)m.Header == "和云宝互动");
+            MenuItem actionsMenu = interactMenu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "云宝的小动作");
+            string[] actionHeaders = actionsMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
+            Check(actionHeaders.Contains("戴墨镜抹防晒霜") && actionHeaders.Contains("坐着看报纸") && !actionHeaders.Contains("坐着歇会儿"),
+                "Actions submenu includes both 24-frame sitting idle postures (sunscreen & newspaper).");
 
             MenuItem windowMenu = topItems.Single(m => (string)m.Header == "窗口与显示");
             string[] windowHeaders = windowMenu.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();

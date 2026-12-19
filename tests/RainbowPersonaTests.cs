@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -546,12 +547,76 @@ internal static class RainbowPersonaTests
         Check(loopFlight != null && loopFlight.FacesRightAt(loopEarly) && !loopFlight.FacesRightAt(loopLate),
             "LoopingSweep flight sweeps outward and banks back around with dynamic mid-air facing.");
 
+        SittingIdleController sitCtrl = new SittingIdleController(17);
+        Check(!sitCtrl.IsActive && sitCtrl.Advance(0, true, IdleStancePreference.Auto) == SittingKind.None,
+            "SittingIdleController waits for its initial quiet interval before sitting in Auto stance.");
+        HashSet<SittingKind> seenSits = new HashSet<SittingKind>();
+        SittingKind prevSit = SittingKind.None;
+        for (long t = 1000; t <= 1200000; t += 2000)
+        {
+            SittingKind started = sitCtrl.Advance(t, true, IdleStancePreference.Auto);
+            if (started != SittingKind.None)
+            {
+                Check(started != prevSit, "Autonomous sitting idle alternates Sunscreen and Newspaper cleanly.");
+                prevSit = started;
+                seenSits.Add(started);
+            }
+            if (sitCtrl.IsActive)
+            {
+                int sf = sitCtrl.SampleFrame(t);
+                Check(sf >= 0 && sf < SittingArt.FrameCount, "SittingIdleController samples valid 0..23 frame index.");
+            }
+        }
+        Check(seenSits.Count == 2 && seenSits.Contains(SittingKind.Sunscreen) && seenSits.Contains(SittingKind.Newspaper),
+            "Autonomous sitting idle visits both long-stay 24-frame Sunscreen and Newspaper states.");
+
+        // Verify long-stay seated behavior: intro lively beat -> calm breathing loop -> periodic lively beat while staying seated!
+        sitCtrl.Start(SittingKind.Sunscreen, 2000000, true, false);
+        Check(sitCtrl.IsActive && sitCtrl.IsBeatActive && sitCtrl.SampleFrame(2000000) == 0 &&
+            sitCtrl.SampleFrame(2002500) >= 16 && sitCtrl.SampleFrame(2002500) <= 19,
+            "Sunscreen long-stay opens with full 24-frame sunglasses-glint beat.");
+        sitCtrl.Advance(2000000 + SittingIdleController.SunscreenBeatMs + 400, true, IdleStancePreference.Auto);
+        int calmSunFrame = sitCtrl.SampleFrame(2000000 + SittingIdleController.SunscreenBeatMs + 400);
+        Check(sitCtrl.IsActive && !sitCtrl.IsBeatActive && calmSunFrame >= 21 && calmSunFrame <= 23,
+            "After intro beat, Sunscreen remains seated in calm sunbathing loop (frames 21..23) instead of standing up.");
+        bool sawRepeatBeat = false;
+        for (long t = 2005000; t <= 2035000; t += 500)
+        {
+            sitCtrl.Advance(t, true, IdleStancePreference.Auto);
+            if (sitCtrl.IsActive && sitCtrl.IsBeatActive) { sawRepeatBeat = true; break; }
+        }
+        Check(sawRepeatBeat && sitCtrl.IsActive,
+            "Long-stay Sunscreen triggers a periodic touch-up beat while remaining seated.");
+        sitCtrl.Advance(2000000 + SittingIdleController.ManualStayDurationMs + 100, true, IdleStancePreference.Auto);
+        Check(!sitCtrl.IsActive, "Unpinned long-stay completes cleanly after its stay duration.");
+
+        // Verify Pinned Newspaper stance stays seated indefinitely, blinks calmly, and allows patrol breaks after grace period.
+        SittingIdleController pinnedCtrl = new SittingIdleController(29);
+        Check(pinnedCtrl.Advance(0, true, IdleStancePreference.Newspaper) == SittingKind.Newspaper &&
+            pinnedCtrl.IsActive && pinnedCtrl.IsPinned,
+            "Pinned Newspaper stance enters immediately as an indefinite idle state.");
+        Check(!pinnedCtrl.AllowsPatrolBreak(10000), "Pinned sit protects the initial rest grace period from immediate patrol.");
+        pinnedCtrl.Advance(600000, true, IdleStancePreference.Newspaper);
+        Check(pinnedCtrl.IsActive && pinnedCtrl.ActiveKind == SittingKind.Newspaper,
+            "Pinned Newspaper remains active across 10 minutes of continuous idle.");
+        int calmNewsFrame = pinnedCtrl.SampleFrame(SittingIdleController.NewspaperBeatMs + 500);
+        Check(calmNewsFrame >= 0 && calmNewsFrame < SittingArt.FrameCount, "Pinned Newspaper samples valid calm reading/blink frames.");
+        SittingIdleController standingCtrl = new SittingIdleController(5);
+        Check(standingCtrl.Advance(100000, true, IdleStancePreference.Standing) == SittingKind.None && !standingCtrl.IsActive,
+            "Standing-only stance never auto-starts sitting idle.");
+        Check(SittingIdleController.ParseStance("auto") == IdleStancePreference.Auto &&
+            SittingIdleController.ParseStance("sunscreen") == IdleStancePreference.Sunscreen &&
+            SittingIdleController.ParseStance("newspaper") == IdleStancePreference.Newspaper &&
+            SittingIdleController.ParseStance("standing") == IdleStancePreference.Standing &&
+            SittingIdleController.ParseStance("unknown") == IdleStancePreference.Auto,
+            "IdleStance parser normalizes all four presets cleanly.");
+
         JavaScriptSerializer serializer = new JavaScriptSerializer();
         UiSettings legacy = serializer.Deserialize<UiSettings>("{\"QuotaCollapsed\":true}");
         Check(legacy.CharacterLines && legacy.SpeedEffects && legacy.QuotaCollapsed &&
             legacy.AutonomousPatrol && !legacy.PointerWakesSleep && legacy.AutoWakeFromNap &&
-            legacy.WalkRange == "long" && legacy.FlightRange == "long",
-            "Legacy settings JSON defaults idle-game patrol, bold walk/flight ranges, auto-wake, and non-interrupting mouse sweep cleanly.");
+            legacy.WalkRange == "long" && legacy.FlightRange == "long" && legacy.IdleStance == "auto",
+            "Legacy settings JSON defaults idle-game patrol, bold walk/flight ranges, auto idle stance, auto-wake, and non-interrupting mouse sweep cleanly.");
     }
 
     private static int TestUiIntegration(string assetsDir)
@@ -810,6 +875,38 @@ internal static class RainbowPersonaTests
                 Call(window, "PresentSprite", 80400L);
                 Check(idleFamily == "rest:awake-idle" && leftHalfRight && !leftHalfIdleMirror && !rightHalfRight && rightHalfIdleMirror,
                     "Live PetWindow faces right on the left half of the screen and left on the right half (family=" + idleFamily + ").");
+
+                SittingArt sitArt = (SittingArt)Field(window, "sittingArt");
+                Check(sitArt != null && sitArt.Complete && SittingArt.FrameCount == 24, "SittingArt loads all 48 high-FPS sitting frames cleanly.");
+                foreach (SittingKind kind in new SittingKind[] { SittingKind.Sunscreen, SittingKind.Newspaper })
+                {
+                    string fam = SittingArt.FamilyName(kind);
+                    AppearanceProfile sp = appearance.Profile(fam);
+                    Check(Math.Abs(sp.Scale - 1.0) < 0.001 && Math.Abs(sp.AnchorY - 480.0) < 0.001,
+                        "presentation.json defines grounded profile for " + fam);
+                    for (int si = 0; si < SittingArt.FrameCount; si++)
+                    {
+                        BitmapSource sRaw = sitArt.Get(kind, si);
+                        Check(sRaw != null && sRaw.PixelWidth == 512 && sRaw.PixelHeight == 512,
+                            fam + " frame " + si + " is 512x512.");
+                        BitmapSource sPrepL = appearance.Prepare(sRaw, fam, false);
+                        BitmapSource sPrepR = appearance.Prepare(sRaw, fam, true);
+                        Check(sPrepL != null && SpriteAppearance.HasOpaquePixels(sPrepL) &&
+                            sPrepR != null && SpriteAppearance.HasOpaquePixels(sPrepR),
+                            fam + " frame " + si + " prepares cleanly for both facings.");
+                    }
+                }
+                Call(window, "StartSittingAction", SittingKind.Sunscreen, true);
+                TextBlock liveStatusText = (TextBlock)Field(window, "statusText");
+                Check((bool)window.GetType().GetProperty("SittingIdleInProgress", Hidden).GetValue(window, null) &&
+                    liveStatusText.Text == "墨镜晒太阳",
+                    "Manual sunscreen sitting state activates cleanly and updates status pill.");
+                Call(window, "StartSittingAction", SittingKind.Newspaper, true);
+                Check(liveStatusText.Text == "坐着看报纸", "Manual newspaper sitting state updates status pill.");
+                Call(window, "ApplyState", "working", false);
+                Check(!(bool)window.GetType().GetProperty("SittingIdleInProgress", Hidden).GetValue(window, null),
+                    "Task activity immediately preempts sitting idle.");
+                Call(window, "ApplyState", "idle", true);
 
                 Check((File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : null) == settingsBefore,
                     "RainbowPersona UI tests leave user settings unchanged.");

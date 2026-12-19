@@ -299,7 +299,8 @@ namespace RainbowDashDesktop
             bool hasCloud = family == "state:working" || family == "state:waiting" || family == "state:idle" ||
                 family == "rest:fall-asleep" || family == "rest:wake-up" || family == "enhanced:gaze-working" ||
                 family == "enhanced:close-book" || family == "enhanced:interrupt-book" ||
-                family == "enhanced:sleep-roll";
+                family == "enhanced:sleep-roll" ||
+                family == "sit:sunscreen" || family == "sit:newspaper";
             if (!hasCloud) return null;
             int count = width * height, minimum = Math.Max(32, count / 300);
             bool[] seen = new bool[count], cloud = new bool[count]; int[] queue = new int[count];

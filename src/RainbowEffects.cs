@@ -692,7 +692,7 @@ namespace RainbowDashDesktop
 
             bool reduced = ReducedMotionActive;
             bool blockingEnhancedAction = enhancedAction.Active && !IsAmbientEnhancedAction(enhancedAction.Name);
-            bool idleEligible = !reduced && !PatrolInProgress && !PetTouchInProgress && !Mane5VisitInProgress && !blockingEnhancedAction &&
+            bool idleEligible = !reduced && !PatrolInProgress && !SittingIdleInProgress && !PetTouchInProgress && !Mane5VisitInProgress && !blockingEnhancedAction &&
                 gazeFrame < 0 && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" &&
                 EffectiveRestPreview == null && settings.PersonalityActions && !drag.IsPressed &&
                 manualState == null && shownState == "idle" && !demo && !smokeTest;

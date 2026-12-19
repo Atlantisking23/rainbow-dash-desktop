@@ -192,6 +192,7 @@ namespace RainbowDashDesktop
             if (enabled)
             {
                 CancelPatrol(now);
+                CancelSittingIdle(now);
                 CancelPetTouch();
                 CancelEnhancedAction(true);
                 gazeFrame = -1;

@@ -75,7 +75,7 @@ namespace RainbowDashDesktop
             return settings.VisitorVisitsEnabled && mane5Art != null && mane5Art.Complete &&
                 !ReduceMotionEnabled && !ReducedMotionActive && !demo && !smokeTest && positioned && IsVisible && !closing &&
                 !IsDocked && !dockLeaving && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() &&
-                !PatrolInProgress && !PetTouchInProgress && !enhancedAction.Active && gazeFrame < 0 &&
+                !PatrolInProgress && !SittingIdleInProgress && !PetTouchInProgress && !enhancedAction.Active && gazeFrame < 0 &&
                 mane5Phase == Mane5VisitPhase.Inactive && rest.CanRunIdleExtras && wakeVisualHoldState == null &&
                 EffectiveRestPreview == null && manualState == null && shownState == "idle" &&
                 playback.VisualState == "idle" && (lastSnapshot == null || lastSnapshot.ActiveTasks == 0);
@@ -91,6 +91,7 @@ namespace RainbowDashDesktop
                 if (lastSnapshot != null && lastSnapshot.ActiveTasks > 0 && shownState != "idle")
                     return false;
                 CancelPatrol(now, false);
+                CancelSittingIdle(now);
                 CancelPetTouch();
                 CancelEnhancedAction(true);
                 gaze.Reset(now);

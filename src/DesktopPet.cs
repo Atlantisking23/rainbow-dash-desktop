@@ -114,6 +114,7 @@ namespace RainbowDashDesktop
         public bool AutonomousPatrol = true;
         public string WalkRange = "long";
         public string FlightRange = "long";
+        public string IdleStance = "auto";
         public double Left = Double.NaN;
         public double Top = Double.NaN;
         public int? WindowPixelLeft;
@@ -641,6 +642,7 @@ namespace RainbowDashDesktop
             }
             restArt = new RestArt(assets);
             walkArt = new WalkArt(assets);
+            sittingArt = new SittingArt(assets);
             focus.SetManual(settings.ManualFocus || previewFocus);
             playback = new NaturalPlaybackController(clips, null);
             // Previews are self-contained and must not start account/network workers.
@@ -1012,6 +1014,7 @@ namespace RainbowDashDesktop
             if (state != "idle")
             {
                 CancelPatrol(interactionClock.ElapsedMilliseconds);
+                CancelSittingIdle(interactionClock.ElapsedMilliseconds);
                 CancelMane5Visit(interactionClock.ElapsedMilliseconds, true);
             }
             CancelPetTouch();
@@ -1166,6 +1169,8 @@ namespace RainbowDashDesktop
                 if (rest.Stage != RestStage.Awake)
                 {
                     if (rest.Stage != RestStage.Waking) CancelMane5Visit(now, false);
+                    if (rest.Stage != RestStage.Waking) pendingSittingKind = SittingKind.None;
+                    if (sittingIdle.IsActive) sittingIdle.Cancel(now);
                     CancelEnhancedAction(false); gaze.Reset(now); gazeFrame = -1;
                     pendingAwakeAction = null;
                 }
@@ -1210,6 +1215,7 @@ namespace RainbowDashDesktop
                         StartEnhancedAction(action, false);
                 }
                 TryStartPendingMane5Visit(now);
+                TryStartPendingSittingAction();
             }
             if (wakeVisualHoldState != null && now >= wakeVisualHoldUntil)
             {
@@ -1430,8 +1436,9 @@ namespace RainbowDashDesktop
             bool touchMirror;
             bool touching = TryGetPetTouchFrame(now, out touchFrame, out touchFamily, out touchMirror);
             bool visiting = Mane5VisitInProgress;
-            if (spriteQuietOverlay && !overlay && !touching && !visiting && shownState == "idle") restIdle.Reset(now);
-            spriteQuietOverlay = overlay || touching || visiting; playback.SetQuietOverlay(spriteQuietOverlay, now);
+            bool sitting = SittingIdleInProgress;
+            if (spriteQuietOverlay && !overlay && !touching && !visiting && !sitting && shownState == "idle") restIdle.Reset(now);
+            spriteQuietOverlay = overlay || touching || visiting || sitting; playback.SetQuietOverlay(spriteQuietOverlay, now);
             int index = playback.Sample(now, manualState != null && !manualInteraction && manualPreviewLoop);
             BitmapSource source = null;
             string family = null;
@@ -1453,6 +1460,7 @@ namespace RainbowDashDesktop
                 mirror = !inwardFacesRight;
             }
             else if (TryGetMane5VisitRdFrame(now, out source, out family, out mirror)) { }
+            else if (TryGetSittingIdleSprite(now, out source, out family, out mirror, out softenCels)) { }
             else if (EffectiveRestPreview != null || rest.Stage != RestStage.Awake || playback.VisualState == "idle" && !overlay)
             {
                 string name = paintedRestName;
@@ -1615,6 +1623,7 @@ namespace RainbowDashDesktop
             pendingAwakeAction = null; wakeVisualHoldState = null; wakeVisualHoldUntil = 0;
             dragWakeVisualSuppressed = false; pressWokePet = false;
             CancelMane5Visit(now, false);
+            CancelSittingIdle(now);
             CancelEnhancedAction(false); gaze.Reset(now); gazeFrame = -1;
             lastEnhancedName = null; overlayEndingAt = -1;
             enhancedPony.Visibility = Visibility.Collapsed; previousPony.Visibility = Visibility.Collapsed;
@@ -1641,6 +1650,7 @@ namespace RainbowDashDesktop
                 {
                 AdvanceAnimation();
                 AdvancePatrol(now);
+                AdvanceSittingIdle(now);
                 AdvanceEdge();
                 AdvanceEnhanced();
                 AdvanceRestVisual(now);
@@ -1673,7 +1683,7 @@ namespace RainbowDashDesktop
                     : focusSprint.IsRunning ? focusSprint.FormatStatusLabel(interactionClock.ElapsedMilliseconds)
                     : PatrolInProgress && patrolRoute != null
                         ? (patrolRoute.IsWalk ? (patrolRoute.IsPausedAt(interactionClock.ElapsedMilliseconds) ? "东张西望" : "四处逛逛") : "空中巡游")
-                    : "清醒待机";
+                    : SittingIdleStatusOverride() ?? "清醒待机";
             else if (rest.Stage == RestStage.Awake && EffectiveRestPreview == null && !drag.IsDragging && manualState == null && shownState == "working" && snapshot != null && snapshot.ActiveTasks > 1)
                 label = "正在处理 · " + snapshot.ActiveTasks.ToString(CultureInfo.InvariantCulture) + " 个任务";
             if (statusText.Text != label) statusText.Text = label;
@@ -1824,6 +1834,7 @@ namespace RainbowDashDesktop
         {
             long now = interactionClock.ElapsedMilliseconds;
             CancelPatrol(now);
+            CancelSittingIdle(now);
             CancelPetTouch();
             CancelMane5Visit(now, true);
             pressWokePet = rest.Stage != RestStage.Awake;
@@ -1899,6 +1910,7 @@ namespace RainbowDashDesktop
             idleExpressions.Postpone(now);
             restlessPegasus.Postpone(now);
             mane5Scheduler.Postpone(now);
+            sittingIdle.Postpone(now);
         }
 
         private static long EnhancedActionDuration(string name)
@@ -1943,6 +1955,7 @@ namespace RainbowDashDesktop
             { pendingAwakeAction = name; return; }
             long now = interactionClock.ElapsedMilliseconds;
             CancelMane5Visit(now, true);
+            CancelSittingIdle(now);
             CancelEnhancedAction(true);
             sneakReadCaught = false;
             sneakReadHasBaselineCursor = false;
@@ -2206,7 +2219,7 @@ namespace RainbowDashDesktop
                         TryTriggerSneakReadCaught(now);
                     }
                 }
-                bool eligible = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && !Mane5VisitInProgress && rest.Stage == RestStage.Awake && wakeVisualHoldState == null && playback.VisualState == shownState && EffectiveRestPreview == null && settings.NearbyGaze && !IsDocked && !focus.IsActive && !drag.IsPressed && !enhancedAction.Active &&
+                bool eligible = !ReducedMotionActive && !PatrolInProgress && !SittingIdleInProgress && !PetTouchInProgress && !Mane5VisitInProgress && rest.Stage == RestStage.Awake && wakeVisualHoldState == null && playback.VisualState == shownState && EffectiveRestPreview == null && settings.NearbyGaze && !IsDocked && !focus.IsActive && !drag.IsPressed && !enhancedAction.Active &&
                     manualState == null && (shownState == "idle" || shownState == "working");
                 if (eligible && shownState == "working" && gazeFrame < 0) eligible = playback.CanStartQuietOverlay(now);
                 gazeFrame = gaze.Sample(eligible, distance, global.X - (area.Left + area.Width / 2), now);
@@ -2215,7 +2228,7 @@ namespace RainbowDashDesktop
             AdvanceRestState(now);
             ObservePetReturn(now);
             if (!demo && !smokeTest) AdvanceFocusSprint(now);
-            bool quietIdle = !ReducedMotionActive && !PatrolInProgress && !PetTouchInProgress && !Mane5VisitInProgress && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" && EffectiveRestPreview == null && settings.PersonalityActions && !IsDocked && !focus.IsActive && !drag.IsPressed && manualState == null && shownState == "idle";
+            bool quietIdle = !ReducedMotionActive && !PatrolInProgress && !SittingIdleInProgress && !PetTouchInProgress && !Mane5VisitInProgress && rest.CanRunIdleExtras && wakeVisualHoldState == null && playback.VisualState == "idle" && EffectiveRestPreview == null && settings.PersonalityActions && !IsDocked && !focus.IsActive && !drag.IsPressed && manualState == null && shownState == "idle";
             if (!demo && !smokeTest)
             {
                 int activeTasks = lastSnapshot != null ? lastSnapshot.ActiveTasks : 0;
@@ -2476,6 +2489,7 @@ namespace RainbowDashDesktop
                 };
                 actionsMenu.Items.Add(entry);
             }
+            AddSittingActionMenuItems(actionsMenu);
             interactMenu.Items.Add(actionsMenu);
 
             MenuItem preview = new MenuItem { Header = "预览专属动画" };
@@ -2567,6 +2581,7 @@ namespace RainbowDashDesktop
             MenuItem patrolItem = BuildPatrolMenu();
             MenuItem walkRangeMenu = BuildWalkRangeMenu();
             MenuItem flightRangeMenu = BuildFlightRangeMenu();
+            MenuItem idleStanceMenu = BuildIdleStanceMenu();
             behaviorMenu.SubmenuOpened += delegate
             {
                 nearby.IsChecked = settings.NearbyGaze;
@@ -2574,9 +2589,11 @@ namespace RainbowDashDesktop
                 patrolItem.IsChecked = settings.AutonomousPatrol;
                 SyncRangeSubmenuChecks(walkRangeMenu, PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(settings.WalkRange)));
                 SyncRangeSubmenuChecks(flightRangeMenu, PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(settings.FlightRange)));
+                SyncRangeSubmenuChecks(idleStanceMenu, SittingIdleController.StanceKey(CurrentIdleStance()));
             };
             behaviorMenu.Items.Add(nearby);
             behaviorMenu.Items.Add(lowFrequency);
+            behaviorMenu.Items.Add(idleStanceMenu);
             behaviorMenu.Items.Add(patrolItem);
             behaviorMenu.Items.Add(walkRangeMenu);
             behaviorMenu.Items.Add(flightRangeMenu);
@@ -3083,6 +3100,7 @@ namespace RainbowDashDesktop
                         loaded.VisitorFrequency = Mane5VisitScheduler.FrequencyKey(Mane5VisitScheduler.ParseFrequency(loaded.VisitorFrequency));
                         loaded.WalkRange = PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(loaded.WalkRange));
                         loaded.FlightRange = PetPatrolRoute.RangeKey(PetPatrolRoute.ParseRange(loaded.FlightRange));
+                        loaded.IdleStance = SittingIdleController.StanceKey(SittingIdleController.ParseStance(loaded.IdleStance));
                         return loaded;
                     }
                 }

@@ -877,8 +877,10 @@ namespace RainbowDashDesktop
 
         private bool CanPatrol()
         {
+            long now = interactionClock.ElapsedMilliseconds;
             return settings.AutonomousPatrol && !ReduceMotionEnabled && !demo && !smokeTest && positioned && IsVisible && !closing &&
                 !IsDocked && !dockLeaving && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() && !Mane5VisitInProgress &&
+                (!SittingIdleInProgress || sittingIdle.AllowsPatrolBreak(now)) &&
                 rest.CanRunIdleExtras && wakeVisualHoldState == null && EffectiveRestPreview == null &&
                 manualState == null && shownState == "idle" && playback.VisualState == "idle" &&
                 (lastSnapshot == null || lastSnapshot.ActiveTasks == 0);
@@ -899,6 +901,7 @@ namespace RainbowDashDesktop
                 if (now < patrolReadyAt || enhancedAction.Active || gazeFrame >= 0 || PetTouchInProgress) return;
                 patrolRoute = PlanPatrol(now);
                 if (patrolRoute == null) { patrolReadyAt = now + PatrolRetryMs; return; }
+                CancelSittingIdle(now);
                 if (patrolRoute.IsWalk) lastWalkDirection = patrolRoute.FacesRight ? 1 : -1;
                 saveTimer.Stop();
                 patrolLift.BeginAnimation(TranslateTransform.YProperty, null);
@@ -1007,12 +1010,26 @@ namespace RainbowDashDesktop
             {
                 if (patrolTiming.Next(100) < 18)
                     TriggerRainbowCue(RainbowCue.PatrolShowoff, now);
-                if (settings.PersonalityActions && !ReducedMotionActive && !enhancedAction.Active && patrolTiming.Next(100) < 22)
+                if (SittingIdleController.PinnedKindFor(CurrentIdleStance()) != SittingKind.None)
+                {
+                    OfferPostWalkSit(now);
+                    return;
+                }
+                if (settings.PersonalityActions && !ReducedMotionActive && !enhancedAction.Active && patrolTiming.Next(100) < 20)
                 {
                     int pick = patrolTiming.Next(3);
                     string flourish = pick == 0 ? "proud" : pick == 1 ? "hair" : "ear-tail";
                     StartEnhancedAction(flourish, false);
                 }
+                else
+                {
+                    OfferPostWalkSit(now);
+                }
+                return;
+            }
+            if (SittingIdleController.PinnedKindFor(CurrentIdleStance()) != SittingKind.None)
+            {
+                OfferPostWalkSit(now);
                 return;
             }
             if (fastSwoop || patrolTiming.Next(100) < 50)

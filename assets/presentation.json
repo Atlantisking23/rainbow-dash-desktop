@@ -281,6 +281,22 @@
       "offsetX": 0,
       "offsetY": 0,
       "note": "Dedicated 8-frame taskbar walk cycle calibrated to shared 512px groundline matching rest:awake-idle."
+    },
+    "sit:sunscreen": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Dedicated 24-frame sunglasses & sunscreen sitting action calibrated to shared 512px groundline."
+    },
+    "sit:newspaper": {
+      "scale": 1.0,
+      "anchorX": 256,
+      "anchorY": 480,
+      "offsetX": 0,
+      "offsetY": 0,
+      "note": "Dedicated 24-frame sitting newspaper reading action calibrated to shared 512px groundline."
     }
   }
 }

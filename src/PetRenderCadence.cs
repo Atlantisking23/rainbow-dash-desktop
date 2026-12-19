@@ -15,6 +15,7 @@ namespace RainbowDashDesktop
             if (!IsVisible)
             {
                 CancelPatrol(interactionClock.ElapsedMilliseconds);
+                CancelSittingIdle(interactionClock.ElapsedMilliseconds);
                 CancelPetTouch();
                 CancelMane5Visit(interactionClock.ElapsedMilliseconds, false);
                 interactionTimer.Stop();
@@ -37,7 +38,7 @@ namespace RainbowDashDesktop
             if (!animated && !ReducedMotionActive && !IsDocked && !sleeping)
             {
                 animated = rest.Stage != RestStage.Awake || restPreview == "fall" || restPreview == "wake" ||
-                    restPreview == null && (playback.VisualState != "idle" || enhancedAction.Active ||
+                    restPreview == null && (playback.VisualState != "idle" || enhancedAction.Active || SittingBeatActive ||
                     previewAction != null || gazeFrame >= 0 || PetTouchInProgress || spritePresenter.IsTransitioning);
             }
             if (!animated && !ReducedMotionActive && !IsDocked && sleeping && restPreview == null &&
