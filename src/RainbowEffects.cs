@@ -680,6 +680,7 @@ namespace RainbowDashDesktop
                 ClearCompanionParticles();
                 burstCanvas.Visibility = Visibility.Collapsed;
                 speechBubble.Visibility = Visibility.Collapsed;
+                SyncUpdateBadgeVisibility();
                 attitudeTranslate.X = 0;
                 attitudeTranslate.Y = 0;
                 sprintRotate.Angle = 0;
@@ -745,6 +746,7 @@ namespace RainbowDashDesktop
                 speechBubble.Visibility = Visibility.Collapsed;
                 speechBubble.Opacity = 0;
             }
+            SyncUpdateBadgeVisibility();
 
             bool bubbleFading = rainbowBubble.IsFading(now, bubbleEligible, reduced);
             bool tankAnimating = tank.Visible && !reduced;

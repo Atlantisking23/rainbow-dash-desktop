@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
@@ -112,17 +113,17 @@ internal static class MenuAndUpdaterTests
             string fakeExe = Path.Combine(fakeProject, "RainbowDash.exe");
             File.WriteAllBytes(fakeExe, new byte[] { 1, 2, 3 });
             File.SetLastWriteTimeUtc(fakeExe, baseUtc.AddMinutes(5));
-            ProjectUpdateReport zipReport = ProjectUpdateChecker.Check(fakeProject, fakeExe);
+            ProjectUpdateReport zipReport = ProjectUpdateChecker.Check(fakeProject, fakeExe, false);
             string zipSummary = zipReport.FormatSummary();
             Check(zipReport.Status == ProjectUpdateStatus.UpToDate && !zipReport.RemoteChecked &&
                 !String.IsNullOrEmpty(zipReport.RemoteError) && !zipSummary.Contains("已是最新版本") &&
                 zipSummary.Contains("未检查远程更新"),
-                "Download-ZIP project without .git explains remote check was skipped instead of falsely claiming up-to-date: " + zipSummary);
+                "Download-ZIP project without .git explains remote check was skipped when offline instead of falsely claiming up-to-date: " + zipSummary);
 
             string appManifest = Path.Combine(fakeProject, "RainbowDash.manifest");
             File.WriteAllText(appManifest, "<assembly />");
             File.SetLastWriteTimeUtc(appManifest, baseUtc.AddMinutes(6));
-            ProjectUpdateReport zipNewManifest = ProjectUpdateChecker.Check(fakeProject, fakeExe);
+            ProjectUpdateReport zipNewManifest = ProjectUpdateChecker.Check(fakeProject, fakeExe, false);
             Check(zipNewManifest.Status == ProjectUpdateStatus.LocalBuildAvailable && !zipNewManifest.ShouldPullRemote &&
                 zipNewManifest.ModifiedLocalFiles.SequenceEqual(new string[] { "RainbowDash.manifest" }),
                 "A newer Windows manifest alone offers a local rebuild in a ZIP project: " + zipNewManifest.FormatSummary());
@@ -171,6 +172,7 @@ internal static class MenuAndUpdaterTests
             TestUpdaterPull(tempRoot, 0);
             TestUpdaterPull(tempRoot, 23);
             TestGitUpdateChecks(tempRoot);
+            TestZeroGitAtomAndArchiveUpdate(tempRoot);
         }
         finally
         {
@@ -321,6 +323,280 @@ internal static class MenuAndUpdaterTests
                 "A nonzero Git exit code still stops the update before the build. " + log);
     }
 
+    private static void TestZeroGitAtomAndArchiveUpdate(string tempRoot)
+    {
+        string sampleAtom =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\">" +
+            "<entry><id>tag:github.com,2008:Grit::Commit/9999999999999999999999999999999999999999</id>" +
+            "<updated>2026-12-20T10:00:00Z</updated><title>feat: one-click zero-git self update</title></entry>" +
+            "<entry><id>tag:github.com,2008:Grit::Commit/8888888888888888888888888888888888888888</id>" +
+            "<updated>2026-12-20T09:00:00Z</updated><title>fix: crisp badge layout</title></entry>" +
+            "<entry><id>tag:github.com,2008:Grit::Commit/740358f467aacf30b997d2c5d3908526d11b892d</id>" +
+            "<updated>2026-12-19T04:02:59Z</updated><title>docs: show the new seated idle animations</title></entry>" +
+            "</feed>";
+
+        RemoteCommitEntry[] parsed = ProjectUpdateChecker.ParseGitHubCommitsAtom(sampleAtom);
+        Check(parsed.Length == 3 &&
+            parsed[0].ShortSha == "9999999" &&
+            parsed[0].Subject == "feat: one-click zero-git self update" &&
+            parsed[2].Sha == "740358f467aacf30b997d2c5d3908526d11b892d",
+            "ParseGitHubCommitsAtom extracts commit SHAs, subjects, and UTC timestamps.");
+        Check(ProjectUpdateChecker.ParseGitHubCommitsAtom("<not-xml").Length == 0,
+            "ParseGitHubCommitsAtom handles malformed XML safely.");
+
+        string standaloneDir = Path.Combine(tempRoot, "standalone-friend");
+        Directory.CreateDirectory(Path.Combine(standaloneDir, "assets"));
+        string standaloneExe = Path.Combine(standaloneDir, "RainbowDash.exe");
+        File.WriteAllText(standaloneExe, "OLD-EXE-BYTES", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(standaloneDir, "assets", "keep.txt"), "old-asset", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(standaloneDir, "my-desktop-note.txt"), "keep-me", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(standaloneDir, ProjectUpdateChecker.UpdateStateFileName),
+            ProjectUpdateChecker.SerializeUpdateStateJson("740358f467aacf30b997d2c5d3908526d11b892d", "main", "old", new DateTime(2026, 12, 19, 4, 2, 59, DateTimeKind.Utc)),
+            Encoding.UTF8);
+
+        try
+        {
+            ProjectUpdateChecker.RemoteAtomFetcherOverride = delegate(string url) { return sampleAtom; };
+            ProjectUpdateReport standaloneReport = ProjectUpdateChecker.Check(standaloneDir, standaloneExe, true);
+            Check(standaloneReport.Status == ProjectUpdateStatus.RemoteUpdateAvailable &&
+                standaloneReport.RemoteChecked &&
+                standaloneReport.UsesArchiveUpdate &&
+                standaloneReport.ShouldDownloadArchive &&
+                !standaloneReport.ShouldPullRemote &&
+                standaloneReport.RemoteBehindCount == 2 &&
+                standaloneReport.RemoteLatestCommit == "9999999999999999999999999999999999999999" &&
+                standaloneReport.FormatSummary().Contains("无需安装 Git"),
+                "Standalone exe+assets folder detects remote GitHub updates via Atom without Git: " + standaloneReport.FormatSummary());
+
+            ProjectUpdateChecker.RemoteAtomFetcherOverride = delegate(string url) { throw new InvalidOperationException("offline"); };
+            ProjectUpdateReport offlineStandalone = ProjectUpdateChecker.Check(standaloneDir, standaloneExe, true);
+            Check(offlineStandalone.Status == ProjectUpdateStatus.NotAProjectDirectory &&
+                !offlineStandalone.RemoteChecked &&
+                offlineStandalone.FormatSummary().Contains("offline"),
+                "Offline standalone folder reports connection error cleanly instead of claiming up-to-date.");
+        }
+        finally
+        {
+            ProjectUpdateChecker.RemoteAtomFetcherOverride = null;
+        }
+
+        // End-to-end archive staging (real zip extract + real build.ps1 execution) and safe in-place swap.
+        string zipSource = Path.Combine(tempRoot, "zip-src");
+        string repoInsideZip = Path.Combine(zipSource, "rainbow-dash-desktop-main");
+        Directory.CreateDirectory(Path.Combine(repoInsideZip, "src"));
+        Directory.CreateDirectory(Path.Combine(repoInsideZip, "assets", "sit"));
+        File.WriteAllText(Path.Combine(repoInsideZip, "src", "Stub.cs"), "class Stub {}", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(repoInsideZip, "RainbowDash.exe.config"), "<configuration />", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(repoInsideZip, "assets", "sit", "new.txt"), "new-asset-v2", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(repoInsideZip, "build.ps1"),
+            "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'RainbowDash.exe') -Value ('BUILT-' + $env:RAINBOW_BUILD_COMMIT) -Encoding utf8\r\n",
+            Encoding.UTF8);
+        string archiveZip = Path.Combine(tempRoot, "main.zip");
+        ZipFile.CreateFromDirectory(zipSource, archiveZip);
+
+        string stagingRoot, builtRoot, stageErr;
+        List<string> progressLog = new List<string>();
+        bool staged = ProjectUpdateChecker.StageArchiveUpdate(
+            archiveZip,
+            "9999999999999999999999999999999999999999",
+            "main",
+            delegate(string step) { progressLog.Add(step); },
+            out stagingRoot,
+            out builtRoot,
+            out stageErr);
+        Check(staged && !String.IsNullOrEmpty(builtRoot) &&
+            File.ReadAllText(Path.Combine(builtRoot, "RainbowDash.exe"), Encoding.UTF8).Contains("BUILT-9999999999999999999999999999999999999999"),
+            "StageArchiveUpdate extracts archive and runs build.ps1 with commit stamp: " + stageErr);
+
+        string swapLog = Path.Combine(tempRoot, "swap.log");
+        string stateJson = ProjectUpdateChecker.SerializeUpdateStateJson("9999999999999999999999999999999999999999", "main", "feat: one-click zero-git self update", new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc));
+        string swapScriptPath = Path.Combine(tempRoot, "swap-update.ps1");
+        File.WriteAllText(swapScriptPath,
+            ProjectUpdateChecker.BuildStagedSwapScript(0, standaloneDir, stagingRoot, builtRoot, false, stateJson, swapLog),
+            new UTF8Encoding(true));
+        string swapHarness = Path.Combine(tempRoot, "run-swap.ps1");
+        File.WriteAllText(swapHarness,
+            "function Start-Process { }\r\n" +
+            "function Add-Type { throw 'Swap test must not show dialog.' }\r\n" +
+            "& '" + swapScriptPath.Replace("'", "''") + "'\r\n",
+            new UTF8Encoding(true));
+
+        string powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        ProcessStartInfo psi = new ProcessStartInfo(powershell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + swapHarness + "\"")
+        { UseShellExecute = false, CreateNoWindow = true };
+        using (Process p = Process.Start(psi))
+        {
+            Check(p.WaitForExit(15000) && p.ExitCode == 0, "Staged swap script finished cleanly.");
+        }
+
+        Check(File.ReadAllText(standaloneExe, Encoding.UTF8).Contains("BUILT-9999999999999999999999999999999999999999"),
+            "Staged swap replaces RainbowDash.exe in standalone folder.");
+        Check(File.Exists(Path.Combine(standaloneDir, "assets", "sit", "new.txt")) &&
+            File.ReadAllText(Path.Combine(standaloneDir, "assets", "sit", "new.txt"), Encoding.UTF8) == "new-asset-v2",
+            "Staged swap merges updated assets into standalone folder.");
+        Check(File.ReadAllText(Path.Combine(standaloneDir, "my-desktop-note.txt"), Encoding.UTF8) == "keep-me",
+            "Staged swap never deletes unrelated user files in install directory.");
+        Check(!File.Exists(Path.Combine(standaloneDir, "RainbowDash.exe.bak")) && !Directory.Exists(stagingRoot),
+            "Staged swap cleans up backup and temporary staging directory.");
+
+        try
+        {
+            ProjectUpdateChecker.RemoteAtomFetcherOverride = delegate(string url) { return sampleAtom; };
+            ProjectUpdateReport afterReport = ProjectUpdateChecker.Check(standaloneDir, standaloneExe, true);
+            Check(afterReport.Status == ProjectUpdateStatus.UpToDate && afterReport.RemoteChecked &&
+                afterReport.FormatSummary().Contains("已是最新版本"),
+                "After archive self-update, subsequent check confirms up-to-date: " + afterReport.FormatSummary());
+        }
+        finally
+        {
+            ProjectUpdateChecker.RemoteAtomFetcherOverride = null;
+        }
+
+        TestGiteePriorityAndPrebuiltRelease(tempRoot, sampleAtom);
+    }
+
+    private static void TestGiteePriorityAndPrebuiltRelease(string tempRoot, string githubFallbackAtom)
+    {
+        string giteeReleasesJson =
+            "[{" +
+            "\"tag_name\":\"v2026.12.20-9999999\"," +
+            "\"name\":\"坐姿更新 + 免Git自更新\"," +
+            "\"target_commitish\":\"9999999999999999999999999999999999999999\"," +
+            "\"prerelease\":false," +
+            "\"created_at\":\"2026-12-20T10:05:00+08:00\"," +
+            "\"assets\":[" +
+            "{\"name\":\"v2026.12.20-9999999.zip\",\"browser_download_url\":\"https://gitee.com/Atlantisking23/rainbow-dash-desktop/archive/refs/tags/v2026.12.20-9999999.zip\"}," +
+            "{\"name\":\"RainbowDash-v2026.12.20-9999999.zip\",\"browser_download_url\":\"https://gitee.com/Atlantisking23/rainbow-dash-desktop/releases/download/v2026.12.20-9999999/RainbowDash-v2026.12.20-9999999.zip\"}" +
+            "]}]";
+        string giteeCommitsJson =
+            "[" +
+            "{\"sha\":\"9999999999999999999999999999999999999999\",\"commit\":{\"message\":\"feat: gitee fast update\\n\\ndetails\",\"committer\":{\"date\":\"2026-12-20T10:00:00+08:00\"}}}," +
+            "{\"sha\":\"740358f467aacf30b997d2c5d3908526d11b892d\",\"commit\":{\"message\":\"docs: old commit\",\"committer\":{\"date\":\"2026-12-19T12:02:59+08:00\"}}}" +
+            "]";
+
+        RemoteReleaseInfo rel = ProjectUpdateChecker.ParseGiteeReleasesJson(giteeReleasesJson);
+        Check(rel != null && rel.HasDirectZipAttachment &&
+            rel.TagName == "v2026.12.20-9999999" &&
+            rel.AttachmentZipUrl.Contains("/releases/download/"),
+            "ParseGiteeReleasesJson skips Gitee archive login-wall URLs and selects uploaded release .zip attachment.");
+
+        RemoteCommitEntry[] giteeCommits = ProjectUpdateChecker.ParseGiteeCommitsJson(giteeCommitsJson);
+        Check(giteeCommits.Length == 2 && giteeCommits[0].ShortSha == "9999999" && giteeCommits[0].Subject == "feat: gitee fast update",
+            "ParseGiteeCommitsJson extracts SHA, first-line subject, and timestamp.");
+
+        string giteeUserDir = Path.Combine(tempRoot, "gitee-domestic-user");
+        Directory.CreateDirectory(Path.Combine(giteeUserDir, "assets"));
+        string giteeExe = Path.Combine(giteeUserDir, "RainbowDash.exe");
+        File.WriteAllText(giteeExe, "OLD-GITEE-EXE", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(giteeUserDir, ProjectUpdateChecker.UpdateStateFileName),
+            ProjectUpdateChecker.SerializeUpdateStateJson("740358f467aacf30b997d2c5d3908526d11b892d", "main", "old", new DateTime(2026, 12, 19, 4, 2, 59, DateTimeKind.Utc), "v2026.12.19-740358f"),
+            Encoding.UTF8);
+
+        try
+        {
+            // 1. Gitee-first picks Gitee Release CDN attachment without touching GitHub.
+            ProjectUpdateChecker.RemoteTextFetcherOverride = delegate(string url)
+            {
+                if (url.Contains("gitee.com") && url.Contains("/releases")) return giteeReleasesJson;
+                if (url.Contains("gitee.com") && url.Contains("/commits")) return giteeCommitsJson;
+                throw new InvalidOperationException("GitHub should not be queried when Gitee succeeds: " + url);
+            };
+            ProjectUpdateReport giteeReport = ProjectUpdateChecker.Check(giteeUserDir, giteeExe, true);
+            Check(giteeReport.Status == ProjectUpdateStatus.RemoteUpdateAvailable &&
+                giteeReport.RemoteChecked &&
+                giteeReport.RemoteSource == "Gitee" &&
+                giteeReport.IsGiteeReleaseAttachment &&
+                giteeReport.RemoteReleaseTag == "v2026.12.20-9999999" &&
+                giteeReport.RemoteArchiveUrl.Contains("/releases/download/") &&
+                giteeReport.FormatSummary().Contains("Gitee"),
+                "Gitee-first check resolves Gitee Release attachment directly for China users: " + giteeReport.FormatSummary());
+
+            // 2. When Gitee is down, automatically falls back to GitHub Atom feed.
+            ProjectUpdateChecker.RemoteTextFetcherOverride = delegate(string url)
+            {
+                if (url.Contains("gitee.com")) throw new InvalidOperationException("gitee timeout");
+                return githubFallbackAtom;
+            };
+            ProjectUpdateReport fallbackReport = ProjectUpdateChecker.Check(giteeUserDir, giteeExe, true);
+            Check(fallbackReport.Status == ProjectUpdateStatus.RemoteUpdateAvailable &&
+                fallbackReport.RemoteChecked &&
+                fallbackReport.RemoteSource == "GitHub" &&
+                !fallbackReport.IsGiteeReleaseAttachment,
+                "Automatic GitHub fallback kicks in cleanly when Gitee is unreachable.");
+        }
+        finally
+        {
+            ProjectUpdateChecker.RemoteTextFetcherOverride = null;
+        }
+
+        // 3. HTML login-wall guard rejects non-ZIP downloads immediately.
+        string fakeHtmlZip = Path.Combine(tempRoot, "login-wall.zip");
+        File.WriteAllText(fakeHtmlZip, "<!DOCTYPE html><html>login</html>", Encoding.UTF8);
+        string htmlStage, htmlBuilt, htmlErr;
+        bool htmlOk = ProjectUpdateChecker.StageArchiveUpdate(fakeHtmlZip, "9999999", "main", "v2026.12.20-9999999", null, out htmlStage, out htmlBuilt, out htmlErr);
+        Check(!htmlOk && htmlErr.Contains("有效的 ZIP"),
+            "StageArchiveUpdate rejects HTML login pages cleanly instead of failing cryptically: " + htmlErr);
+        try { if (!String.IsNullOrEmpty(htmlStage) && Directory.Exists(htmlStage)) Directory.Delete(htmlStage, true); } catch { }
+
+        // 4. Prebuilt Gitee Release ZIP (NO src/, NO build.ps1!) skips compilation completely and swaps cleanly!
+        string prebuiltSrc = Path.Combine(tempRoot, "prebuilt-zip-src");
+        string bundleDir = Path.Combine(prebuiltSrc, "RainbowDash");
+        Directory.CreateDirectory(Path.Combine(bundleDir, "assets"));
+        File.WriteAllText(Path.Combine(bundleDir, "RainbowDash.exe"), "PREBUILT-V2-EXE", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(bundleDir, "assets", "fresh.txt"), "fresh-v2", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(bundleDir, ProjectUpdateChecker.UpdateStateFileName),
+            ProjectUpdateChecker.SerializeUpdateStateJson("9999999999999999999999999999999999999999", "main", "feat: gitee fast update", new DateTime(2026, 12, 20, 2, 0, 0, DateTimeKind.Utc), "v2026.12.20-9999999"),
+            Encoding.UTF8);
+        string prebuiltZip = Path.Combine(tempRoot, "RainbowDash-v2026.12.20-9999999.zip");
+        ZipFile.CreateFromDirectory(prebuiltSrc, prebuiltZip);
+
+        string preStage, preBuilt, preErr;
+        bool preOk = ProjectUpdateChecker.StageArchiveUpdate(prebuiltZip, "9999999999999999999999999999999999999999", "main", "v2026.12.20-9999999", null, out preStage, out preBuilt, out preErr);
+        Check(preOk && !String.IsNullOrEmpty(preBuilt) && File.ReadAllText(Path.Combine(preBuilt, "RainbowDash.exe"), Encoding.UTF8) == "PREBUILT-V2-EXE",
+            "Prebuilt Gitee Release ZIP stages directly without requiring src/ or csc.exe: " + preErr);
+
+        string swapLog = Path.Combine(tempRoot, "prebuilt-swap.log");
+        string swapScriptPath = Path.Combine(tempRoot, "prebuilt-swap.ps1");
+        File.WriteAllText(swapScriptPath,
+            ProjectUpdateChecker.BuildStagedSwapScript(0, giteeUserDir, preStage, preBuilt, false, "", swapLog),
+            new UTF8Encoding(true));
+        string swapHarness = Path.Combine(tempRoot, "run-prebuilt-swap.ps1");
+        File.WriteAllText(swapHarness,
+            "function Start-Process { }\r\n" +
+            "function Add-Type { throw 'Prebuilt swap test must not show dialog.' }\r\n" +
+            "& '" + swapScriptPath.Replace("'", "''") + "'\r\n",
+            new UTF8Encoding(true));
+        string powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        ProcessStartInfo psi = new ProcessStartInfo(powershell, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + swapHarness + "\"")
+        { UseShellExecute = false, CreateNoWindow = true };
+        using (Process p = Process.Start(psi))
+        {
+            Check(p.WaitForExit(15000) && p.ExitCode == 0, "Prebuilt release swap completed cleanly.");
+        }
+        Check(File.ReadAllText(giteeExe, Encoding.UTF8) == "PREBUILT-V2-EXE" &&
+            File.ReadAllText(Path.Combine(giteeUserDir, "assets", "fresh.txt"), Encoding.UTF8) == "fresh-v2",
+            "Prebuilt release swap installed updated exe and assets.");
+
+        try
+        {
+            ProjectUpdateChecker.RemoteTextFetcherOverride = delegate(string url)
+            {
+                if (url.Contains("gitee.com") && url.Contains("/releases")) return giteeReleasesJson;
+                if (url.Contains("gitee.com") && url.Contains("/commits")) return giteeCommitsJson;
+                throw new InvalidOperationException("unexpected");
+            };
+            ProjectUpdateReport afterGitee = ProjectUpdateChecker.Check(giteeUserDir, giteeExe, true);
+            Check(afterGitee.Status == ProjectUpdateStatus.UpToDate && afterGitee.RemoteChecked &&
+                afterGitee.RemoteSource == "Gitee" && afterGitee.FormatSummary().Contains("已是最新版本"),
+                "After prebuilt Gitee Release update, subsequent check confirms up-to-date via Gitee: " + afterGitee.FormatSummary());
+        }
+        finally
+        {
+            ProjectUpdateChecker.RemoteTextFetcherOverride = null;
+        }
+    }
+
     private static void TestGroupedContextMenu(string assetsDir)
     {
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
@@ -420,6 +696,27 @@ internal static class MenuAndUpdaterTests
             Call(window, "CheckForProjectUpdates");
             Check(!(bool)Field(window, "updateCheckInProgress"),
                 "CheckForProjectUpdates stays safely inert in --demo/--smoke-test mode.");
+
+            Border updateBadge = (Border)Field(window, "updateBadge");
+            Check(updateBadge != null && updateBadge.Visibility == Visibility.Collapsed,
+                "Clickable update badge starts collapsed until an update is found.");
+            string installRoot = Path.GetDirectoryName(assetsDir);
+            ProjectUpdateReport fakeAvailable = ProjectUpdateChecker.Evaluate(null, "RainbowDash.exe", DateTime.UtcNow.AddDays(-1),
+                "main", "740358f", "old", null, false, new string[0], true, "", 2,
+                new string[] { "9999999 feat: new update", "8888888 fix: polish" }, 0, true, installRoot,
+                "9999999999999999999999999999999999999999", "feat: new update", DateTime.UtcNow, "https://github.com/Atlantisking23/rainbow-dash-desktop/archive/refs/heads/main.zip");
+            window.ApplyAvailableUpdateReport(fakeAvailable, false);
+            Pump();
+            Check(updateBadge.Visibility == Visibility.Visible &&
+                (string)((MenuItem)Field(window, "contextCheckUpdateItem")).Header == "发现新版本 · 立即更新",
+                "Detected remote update shows clickable pet update badge and upgrades menu label.");
+            ProjectUpdateReport fakeUpToDate = ProjectUpdateChecker.Evaluate(null, "RainbowDash.exe", DateTime.UtcNow,
+                "main", "9999999", "feat: new update", null, false, new string[0], true, "", 0, new string[0], 0, true, installRoot);
+            window.ApplyAvailableUpdateReport(fakeUpToDate, false);
+            Pump();
+            Check(updateBadge.Visibility == Visibility.Collapsed &&
+                (string)((MenuItem)Field(window, "contextCheckUpdateItem")).Header == "检查更新",
+                "Clearing update hides clickable badge and restores default menu label.");
         }
         finally
         {

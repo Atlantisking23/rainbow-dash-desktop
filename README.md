@@ -2,9 +2,17 @@
 
 一款会陪你工作的 Windows 动画桌宠。你给 Codex 派任务，云宝就抬蹄回应。任务进行时，她坐在云上翻书。完工后，你还可以和她碰蹄。闲下来时，她会在桌面逛一圈，也会把云朵当座位，戴墨镜晒太阳或看看《小马谷早报》。碧琪偶尔还会推着派对大炮来串门。
 
-[开始使用](#构建与运行) · [动作动图](#动作更新回顾) · [使用说明](docs/使用说明.md) · [完整更新记录](CHANGELOG.md)
+[下载成品](#下载和运行) · [动作动图](#动作更新回顾) · [源码构建](#构建与运行) · [使用说明](docs/使用说明.md) · [完整更新记录](CHANGELOG.md)
+
+## 下载和运行
+
+在发行版附件中下载 `RainbowDash-v*.zip`，完整解压到自己有写入权限的目录，再双击 `RainbowDash.exe`。成品包已包含运行所需的动画和配置，适用于 Windows 10 或 11。 [Gitee 发行版](https://gitee.com/Atlantisking23/rainbow-dash-desktop/releases) · [GitHub Releases](https://github.com/Atlantisking23/rainbow-dash-desktop/releases)
 
 ## 动作更新回顾
+
+### 2026-12-19 · Gitee 优先更新与 Windows 成品包
+
+独立运行版优先从 Gitee 获取更新，Gitee 无法使用时转向 GitHub。发现新版后，点击云宝头顶的更新提示并确认，即可查看下载进度。下载到发行版成品 ZIP 时，云宝会保留备份并自动替换、重启。
 
 ### 2026-12-19 · 戴墨镜晒太阳与坐着看报
 
@@ -148,7 +156,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 ### 检查更新
 
-从源码目录启动云宝后，在右键或托盘菜单选择 **检查更新**。Git 克隆和 `git worktree` 都能检查远程更新，当前分支需关联上游。可快进的更新会列出提交摘要，确认后先拉取，再运行 `build.ps1` 并重启。分支已分叉时，请在 Git 中处理后再检查远程更新。ZIP 下载版只检查本地改动，包括 `RainbowDash.manifest`。仅有本地改动时，可直接重新编译。失败详情见 `%LOCALAPPDATA%\RainbowDashDesktop\update.log`。
+云宝启动约 12 秒后开始后台检查，运行期间每 6 小时再查一次。也可以在右键或系统托盘菜单选择 **检查更新**。
+
+- 看到 **⬆ 有新版本 · 点我更新** 时，点击云宝或提示，再确认更新。状态栏会显示下载进度。
+- 独立运行版可直接使用 Gitee 发行版的成品 ZIP，应用会保留备份、替换文件并重启。Gitee 尚无成品附件时，更新器会尝试 Gitee 增量更新或 GitHub 源码归档。内置更新无法完成时，可从提示打开 Gitee 发行版页面手动下载。
+- 用 `git clone` 或 `git worktree` 运行的版本继续使用 `git pull --ff-only` 和 `build.ps1`。失败详情见 `%LOCALAPPDATA%\RainbowDashDesktop\update.log`。
+
+### 打包 Windows 发行版
+
+在源码目录双击 `package-release.bat`，或在 PowerShell 运行 `.\package-release.ps1 -NoOpen`。脚本会在独立目录编译，生成含版本信息和运行素材的 `release\RainbowDash-v*.zip`。把该文件作为发行版附件上传，即可提供预编译下载。
 
 ## 常用操作
 

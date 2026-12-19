@@ -773,6 +773,7 @@ namespace RainbowDashDesktop
             InitializeRainbowEffects();
             InitializeCompanionUi();
             InitializeMane5Visit(assets);
+            InitializeUpdateBadge();
 
             edgeCanvas = new Canvas { Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
             root.Children.Add(edgeCanvas);
@@ -844,6 +845,7 @@ namespace RainbowDashDesktop
             renderCadenceReady = true;
             UpdateRenderCadence();
             pollTimer.Start();
+            StartBackgroundUpdateChecks();
             if (previewPath != null)
             {
                 DispatcherTimer previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -1670,6 +1672,13 @@ namespace RainbowDashDesktop
 
         private void UpdateStatusText(PetSnapshot snapshot)
         {
+            if (!String.IsNullOrEmpty(activeUpdateProgressText))
+            {
+                if (statusText.Text != activeUpdateProgressText) statusText.Text = activeUpdateProgressText;
+                if (statusColorState != "updating")
+                { statusDot.Foreground = Brush("#FF55C6FF"); statusColorState = "updating"; }
+                return;
+            }
             string label = StateLabel(shownState);
             if (drag.IsDragging) label = StateLabel("dragging");
             else if (EffectiveRestPreview == "sleeping" || rest.Stage == RestStage.Sleeping) label = "云上小憩";
@@ -1762,6 +1771,7 @@ namespace RainbowDashDesktop
             if (pressWokePet || rest.Stage != RestStage.Awake)
             { pressWokePet = false; NotifyRestInteraction(RestAttentionKind.Click); return true; }
             if (TryHandleBrohoofClick(interactionClock.ElapsedMilliseconds)) return true;
+            if (TryHandleUpdateClick()) return true;
             if (TryPlayPetTouch()) return true;
             AnimationClip receipt;
             if (clips.TryGetValue("received", out receipt))
@@ -2148,7 +2158,7 @@ namespace RainbowDashDesktop
             if (windowPoint.X < 0 || windowPoint.Y < 0 || windowPoint.X >= ActualWidth || windowPoint.Y >= ActualHeight) return false;
             if (drag.IsPressed || edgePressed || MenuIsOpen()) return true;
             if (IsDocked) return ImageContains(edgeSpriteImage, windowPoint);
-            return ElementContains(quotaRing.Root, windowPoint) || ElementContains(statusPill, windowPoint) || ImageContains(spriteImage, windowPoint);
+            return ElementContains(quotaRing.Root, windowPoint) || ElementContains(statusPill, windowPoint) || ElementContains(updateBadge, windowPoint) || ImageContains(spriteImage, windowPoint);
         }
 
         private void UpdateInteraction()
@@ -2426,7 +2436,7 @@ namespace RainbowDashDesktop
         private ContextMenu BuildContextMenu()
         {
             ContextMenu menu = new ContextMenu { FontFamily = FontFamily, FontSize = 12 };
-            menu.Opened += delegate { NotifyRestInteraction(RestAttentionKind.Menu); };
+            menu.Opened += delegate { NotifyRestInteraction(RestAttentionKind.Menu); SyncUpdateMenuLabels(); };
             menu.AddHandler(MenuItem.ClickEvent, new RoutedEventHandler(delegate
             {
                 long now = interactionClock.ElapsedMilliseconds;
@@ -2659,9 +2669,9 @@ namespace RainbowDashDesktop
             menu.Items.Add(windowMenu);
 
             menu.Items.Add(new Separator());
-            MenuItem checkUpdates = new MenuItem { Header = "检查更新", ToolTip = "检查项目仓库或本地源码更新，并自动编译重启云宝" };
-            checkUpdates.Click += delegate { CheckForProjectUpdates(); };
-            menu.Items.Add(checkUpdates);
+            contextCheckUpdateItem = new MenuItem { Header = "检查更新", ToolTip = "无需安装 Git，优先从 Gitee（国内直连）/ GitHub 检查并自动更新重启云宝" };
+            contextCheckUpdateItem.Click += delegate { CheckForProjectUpdates(); };
+            menu.Items.Add(contextCheckUpdateItem);
             MenuItem hide = new MenuItem { Header = "隐藏到托盘" };
             hide.Click += delegate { Hide(); };
             menu.Items.Add(hide);
@@ -2709,12 +2719,14 @@ namespace RainbowDashDesktop
                 menu.Items.Add("查看今日陪伴与战报", null, delegate { Dispatcher.BeginInvoke(new Action(OpenCompanionSummary)); });
                 Forms.ToolStripMenuItem focusItem = new Forms.ToolStripMenuItem("专注模式") { Checked = settings.ManualFocus, CheckOnClick = true };
                 focusItem.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate { SetManualFocus(focusItem.Checked); })); };
-                menu.Opening += delegate { NotifyRestInteraction(RestAttentionKind.Menu); focusItem.Checked = settings.ManualFocus; };
+                menu.Opening += delegate { NotifyRestInteraction(RestAttentionKind.Menu); focusItem.Checked = settings.ManualFocus; SyncUpdateMenuLabels(); };
                 menu.ItemClicked += delegate { long now = interactionClock.ElapsedMilliseconds; rest.NotifyInteraction(RestAttentionKind.Menu, now); AdvanceRestState(now); };
                 menu.Items.Add(focusItem);
                 AddPetControlTrayItems(menu);
                 menu.Items.Add(new Forms.ToolStripSeparator());
-                menu.Items.Add("检查更新", null, delegate { Dispatcher.BeginInvoke(new Action(CheckForProjectUpdates)); });
+                trayCheckUpdateItem = new Forms.ToolStripMenuItem("检查更新");
+                trayCheckUpdateItem.Click += delegate { Dispatcher.BeginInvoke(new Action(CheckForProjectUpdates)); };
+                menu.Items.Add(trayCheckUpdateItem);
                 menu.Items.Add("隐藏云宝", null, delegate { Dispatcher.BeginInvoke(new Action(Hide)); });
                 menu.Items.Add("退出", null, delegate { Dispatcher.BeginInvoke(new Action(delegate { Application.Current.Shutdown(); })); });
                 tray.ContextMenuStrip = menu;
@@ -3146,6 +3158,7 @@ namespace RainbowDashDesktop
             UnregisterVisibilityShortcut();
             CloseQuotaDetails();
             DisposeCompanionUi();
+            DisposeUpdateChecks();
             if (pollTimer != null) pollTimer.Stop();
             if (interactionTimer != null) interactionTimer.Stop();
             try { DesktopInterop.SetClickThrough(new WindowInteropHelper(this).Handle, false); } catch { }

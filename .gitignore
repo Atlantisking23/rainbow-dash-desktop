@@ -4,6 +4,7 @@
 *.pdb
 *.log
 .test-output/
+release/
 bin/
 obj/
 *.zip
@@ -11,6 +12,8 @@ obj/
 # Machine-specific settings, credentials and editor files
 settings.json
 companion.json
+.rainbow-update.json
+*.bak
 .codex/
 .env
 .env.*

@@ -5,7 +5,7 @@ $taskFramework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $taskCompiler = Join-Path $taskFramework 'csc.exe'
 $taskSource = Join-Path $taskCandidate 'src'
 $taskTests = $PSScriptRoot
-$taskCommonReferences = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Xaml.dll',
+$taskCommonReferences = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll', 'System.Xaml.dll', 'System.Xml.dll', 'System.IO.Compression.FileSystem.dll',
     (Join-Path $taskFramework 'WPF\WindowsBase.dll'), (Join-Path $taskFramework 'WPF\PresentationCore.dll'), (Join-Path $taskFramework 'WPF\PresentationFramework.dll'))
 & (Join-Path $taskCandidate 'build.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed.' }
