@@ -89,6 +89,21 @@ internal static class CompanionPoliciesTests
             Check(quiet.Sample(true, 344999) == null && quiet.Sample(true, 390001) != null, "Manual action postpones automatic repeats for 45 to 90 seconds.");
 
             Rect monitor = new Rect(0, 0, 1920, 1080), work = new Rect(0, 0, 1920, 1040);
+            Rect player = new Rect(57, 3, 1776, 1031), playerWork = new Rect(0, 0, 1920, 1027);
+            const long playerStyle = 0x16CA0000;
+            Check(DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClass", false, playerStyle, true),
+                "Explicit game layers apply to the windowed Unity player.");
+            Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClass", false, playerStyle, false),
+                "A windowed player must not trigger automatic fullscreen docking.");
+            Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClassPopup", false, playerStyle, true),
+                "Partial class matches do not trigger the game layer.");
+            Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClass", false, 0x36CA0000, true),
+                "A minimized player is ignored even before its bounds change.");
+            Check(!DesktopInterop.IsGameCandidate(playerWork, monitor, playerWork, "Chrome_WidgetWin_1", true, 0x15070000, true),
+                "An ordinary maximized browser stays on the desktop layer.");
+            Check(DesktopInterop.IsGameCandidate(monitor, monitor, work, "GameWindow", false, 0, true) &&
+                DesktopInterop.IsGameCandidate(monitor, monitor, work, "GameWindow", false, 0, false),
+                "Borderless fullscreen is recognized with and without the windowed-player option.");
             Check(DesktopInterop.IsFullscreenCandidate(monitor, monitor, work, "Chrome_WidgetWin_1", false, 0), "Borderless fullscreen qualifies.");
             Check(DesktopInterop.IsFullscreenCandidate(new Rect(1, 1, 1918, 1078), monitor, work, "GameWindow", false, 0), "Two-pixel geometry tolerance accepts real fullscreen rounding.");
             Check(!DesktopInterop.IsFullscreenCandidate(work, monitor, work, "Chrome_WidgetWin_1", true, 0), "Work-area maximize does not cover the display.");

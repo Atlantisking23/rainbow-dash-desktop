@@ -1,12 +1,17 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
 using Microsoft.Win32;
 using RainbowDashDesktop;
 
@@ -57,6 +62,16 @@ internal static class PetControlsTests
                 Call(window, "SetKeepOnTop", false);
                 Call(window, "SetReduceMotion", true);
                 UiSettings saved = serializer.Deserialize<UiSettings>(serializer.Serialize(Field<UiSettings>(window, "settings")));
+                Check(old.GameWindowLayer == FullscreenPetLayer.FollowDesktop, "Old settings retain the desktop z-order policy during fullscreen.");
+                Check(PetWindow.ResolveGameWindowLayer(FullscreenPetLayer.Top, true) == FullscreenPetLayer.Top &&
+                    PetWindow.ResolveGameWindowLayer(FullscreenPetLayer.Bottom, true) == FullscreenPetLayer.Bottom &&
+                    PetWindow.ResolveGameWindowLayer(FullscreenPetLayer.Bottom, false) == FullscreenPetLayer.FollowDesktop &&
+                    PetWindow.ResolveGameWindowLayer((FullscreenPetLayer)55, true) == FullscreenPetLayer.FollowDesktop,
+                    "Game z-order overrides apply only on the fullscreen window's monitor.");
+                Call(window, "SetGameWindowLayer", FullscreenPetLayer.Top);
+                UiSettings savedGame = serializer.Deserialize<UiSettings>(serializer.Serialize(Field<UiSettings>(window, "settings")));
+                Check(savedGame.GameWindowLayer == FullscreenPetLayer.Top && !window.Topmost && !savedGame.KeepOnTop,
+                    "The saved game preference does not override normal desktop ordering.");
                 Check(!window.Topmost && !saved.KeepOnTop && saved.ReduceMotion, "Topmost and reduced motion round-trip through the normal settings representation.");
 
                 Call(window, "CyclePetVisibility");
@@ -94,6 +109,7 @@ internal static class PetControlsTests
                 Check(window.IsVisible && !Property(window, "IsDocked"),
                     "Finding the hidden pet finishes expanding it with normal motion enabled.");
 
+                TestGameWindowLayer(window);
                 TestWindowsAutoStart(window);
 
                 Console.WriteLine("PASS PetControlsTests " + checks + " checks");
@@ -104,6 +120,84 @@ internal static class PetControlsTests
         };
         app.Run(window);
         return result;
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+
+    private static bool IsAbove(IntPtr upper, IntPtr lower)
+    {
+        for (int i = 0; i < 512 && lower != IntPtr.Zero; i++)
+        {
+            lower = GetWindow(lower, 3); // GW_HWNDPREV
+            if (lower == upper) return true;
+        }
+        return false;
+    }
+
+    private static void TestGameWindowLayer(PetWindow window)
+    {
+        Window peer = new Window { Width = 12, Height = 12, Left = window.Left + 4, Top = window.Top + 4,
+            WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, Topmost = true };
+        UiSettings settings = Field<UiSettings>(window, "settings");
+        MenuItem display = Field<Grid>(window, "root").ContextMenu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "窗口与显示");
+        MenuItem layers = display.Items.OfType<MenuItem>().Single(m => (string)m.Header == "全屏游戏窗口层级");
+        MenuItem[] choices = layers.Items.OfType<MenuItem>().ToArray();
+        Check(choices.Select(m => (string)m.Header).SequenceEqual(new[] { "跟随桌面设置", "游戏时置顶", "游戏时置底" }),
+            "The right-click menu offers all fullscreen layers.");
+        try
+        {
+            peer.Show();
+            IntPtr other = new WindowInteropHelper(peer).Handle, own = new WindowInteropHelper(window).Handle;
+            IntPtr foreground = GetForegroundWindow();
+            Check(DesktopInterop.IsOnSameMonitor(own, other), "Test windows share the pet's monitor.");
+            DesktopInterop.SetClickThrough(own, true);
+            Call(window, "ApplyFullscreenSample", true);
+            Check(window.Topmost && IsAbove(own, other), "Game top raises the pet above a competing topmost HWND.");
+            Check(!DesktopInterop.IsClickThrough(own), "A first press can land immediately after entering fullscreen.");
+            Check(!(bool)typeof(PetWindow).GetMethod("IsInteractiveAt", Hidden).Invoke(window, new object[] { new Point(1, 1) }),
+                "Game top leaves transparent corners available to the game.");
+            Call(window, "SetManualFocus", true);
+            Check(Property(window, "IsDocked") && window.Topmost, "Manual focus is still available while game top is selected.");
+            Call(window, "SetManualFocus", false);
+            Check(!Property(window, "IsDocked") && settings.AutoFocusWhenFullscreen,
+                "Leaving manual focus restores the pet without changing the automatic docking preference.");
+            Call(window, "UserIntervened");
+            Check(window.Topmost && !Property(window, "IsDocked"), "Manual interaction leaves the fullscreen override in effect.");
+            peer.Topmost = false;
+            choices[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choices[2]));
+            Check(!window.Topmost && IsAbove(other, own) && DesktopInterop.IsClickThrough(own) && window.IsVisible,
+                "Game bottom stays behind a normal window and passes all input without hiding the pet.");
+            Call(window, "SetKeepOnTop", true);
+            Check(!window.Topmost && settings.KeepOnTop, "Changing the desktop preference cannot lift a game-bottom pet.");
+            using (Forms.ContextMenuStrip tray = new Forms.ContextMenuStrip())
+            {
+                Call(window, "AddGameWindowLayerTrayMenu", tray);
+                Forms.ToolStripMenuItem trayLayers = (Forms.ToolStripMenuItem)tray.Items[0];
+                Check(trayLayers.Text == (string)layers.Header &&
+                    trayLayers.DropDownItems.Cast<Forms.ToolStripMenuItem>().Select(m => m.Text).SequenceEqual(choices.Select(m => (string)m.Header)),
+                    "The tray offers the same layers while the pet is behind the game.");
+                trayLayers.DropDownItems[1].PerformClick();
+                window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
+                Check(settings.GameWindowLayer == FullscreenPetLayer.Top && window.Topmost && !DesktopInterop.IsClickThrough(own),
+                    "The tray returns the pet to the top and restores input.");
+            }
+            choices[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, choices[2]));
+            Call(window, "ApplyFullscreenSample", false);
+            Check(window.Topmost && !DesktopInterop.IsClickThrough(own), "Leaving fullscreen restores desktop topmost and input.");
+            Call(window, "SetKeepOnTop", false);
+            Call(window, "ApplyFullscreenSample", true);
+            Check(!window.Topmost && IsAbove(other, own), "The next fullscreen session remembers bottom.");
+            Call(window, "ApplyFullscreenSample", false);
+            Check(!window.Topmost && IsAbove(own, other) && GetForegroundWindow() == foreground,
+                "Leaving bottom restores a normal desktop window without activating it.");
+        }
+        finally
+        {
+            Call(window, "ApplyFullscreenSample", false);
+            peer.Close();
+            Call(window, "SetGameWindowLayer", FullscreenPetLayer.FollowDesktop);
+        }
     }
 
     private static void TestWindowsAutoStart(PetWindow window)

@@ -40,9 +40,9 @@ namespace RainbowDashDesktop
     internal static class DesktopInterop
     {
         private const int GwlExStyle = -20, GwlStyle = -16;
-        private const long WsExTransparent = 0x20, WsExToolWindow = 0x00000080, WsExNoActivate = 0x08000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
+        private const long WsExTransparent = 0x20, WsExToolWindow = 0x00000080, WsExNoActivate = 0x08000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000, WsMinimize = 0x20000000;
         private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpNoOwnerZOrder = 0x0200, SwpNoZOrder = 0x0004;
-        private static readonly IntPtr HwndTopMost = new IntPtr(-1);
+        private static readonly IntPtr HwndTopMost = new IntPtr(-1), HwndBottom = new IntPtr(1);
         [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct MonitorInfo
@@ -105,6 +105,9 @@ namespace RainbowDashDesktop
         // prevents a background no-activate window losing an outside mouse-up.
         public static bool IsLeftButtonDown() { return (GetAsyncKeyState(1) & 0x8000) != 0; }
         public static bool TryGetForegroundFullscreen(IntPtr ownWindow, out FullscreenInfo info)
+        { return TryGetForegroundGame(ownWindow, false, out info); }
+
+        public static bool TryGetForegroundGame(IntPtr ownWindow, bool includeWindowedPlayer, out FullscreenInfo info)
         {
             info = null;
             IntPtr foreground = GetForegroundWindow();
@@ -119,7 +122,7 @@ namespace RainbowDashDesktop
             MonitorInfo monitorInfo = new MonitorInfo(); monitorInfo.Size = Marshal.SizeOf(typeof(MonitorInfo));
             if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref monitorInfo)) return false;
             Rect bounds = RectOf(monitorInfo.Monitor), work = RectOf(monitorInfo.Work), windowBounds = RectOf(window);
-            if (!IsFullscreenCandidate(windowBounds, bounds, work, name.ToString(), IsZoomed(foreground), Style(foreground, GwlStyle))) return false;
+            if (!IsGameCandidate(windowBounds, bounds, work, name.ToString(), IsZoomed(foreground), Style(foreground, GwlStyle), includeWindowedPlayer)) return false;
             info = new FullscreenInfo(foreground, monitorInfo.Device ?? "", bounds, work, windowBounds);
             return true;
         }
@@ -129,6 +132,13 @@ namespace RainbowDashDesktop
                 String.Equals(name, "WorkerW", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(name, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(name, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
+        }
+        internal static bool IsGameCandidate(Rect window, Rect monitor, Rect work, string name, bool zoomed, long style, bool includeWindowedPlayer)
+        {
+            if ((style & WsMinimize) != 0) return false;
+            if (includeWindowedPlayer && name == "UnityWndClass" && window.Width > 0 && window.Height > 0 && window.IntersectsWith(monitor))
+                return true;
+            return IsFullscreenCandidate(window, monitor, work, name, zoomed, style);
         }
         internal static bool IsFullscreenCandidate(Rect window, Rect monitor, Rect work, string name, bool zoomed, long style)
         {
@@ -155,12 +165,27 @@ namespace RainbowDashDesktop
                 SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
         }
 
+        internal static bool IsOnSameMonitor(IntPtr first, IntPtr second)
+        {
+            IntPtr monitor = MonitorFromWindow(first, 0);
+            return monitor != IntPtr.Zero && monitor == MonitorFromWindow(second, 0);
+        }
+
+        internal static bool LowerPetNoActivate(IntPtr ownWindow)
+        { return PlaceOwnWindowNoActivate(ownWindow, HwndBottom); }
+
+        internal static bool RestoreNormalPetLayer(IntPtr ownWindow)
+        { return PlaceOwnWindowNoActivate(ownWindow, IntPtr.Zero); }
+
         internal static bool BringToTopmostNoActivate(IntPtr ownWindow)
+        { return PlaceOwnWindowNoActivate(ownWindow, HwndTopMost); }
+
+        private static bool PlaceOwnWindowNoActivate(IntPtr ownWindow, IntPtr layer)
         {
             uint process;
             if (ownWindow == IntPtr.Zero || !IsWindow(ownWindow) || GetWindowThreadProcessId(ownWindow, out process) == 0 ||
                 process != (uint)Process.GetCurrentProcess().Id) return false;
-            return SetWindowPos(ownWindow, HwndTopMost, 0, 0, 0, 0,
+            return SetWindowPos(ownWindow, layer, 0, 0, 0, 0,
                 SwpNoSize | SwpNoMove | SwpNoActivate | SwpNoOwnerZOrder);
         }
 

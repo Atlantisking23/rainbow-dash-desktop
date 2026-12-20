@@ -264,7 +264,7 @@ namespace RainbowDashDesktop
         private void SyncRainbowFxPlacement()
         {
             if (rainbowFx == null) return;
-            bool fxVisible = !closing && IsVisible && !IsDocked && !dockLeaving && !ReducedMotionActive &&
+            bool fxVisible = !closing && IsVisible && !IsGameBottom && !IsDocked && !dockLeaving && !ReducedMotionActive &&
                 (rainbowFx.BackVisible || rainbowFx.FrontVisible);
             rainbowFx.SyncPlacement(this, settings.Scale, fxVisible);
         }
@@ -662,7 +662,7 @@ namespace RainbowDashDesktop
 
         private bool HasActiveRainbowEffects()
         {
-            if (ReducedMotionActive || IsDocked || dockLeaving || !IsVisible) return false;
+            if (ReducedMotionActive || IsDocked || dockLeaving || !IsVisible || IsGameBottom) return false;
             if (hasActiveRainbowVisuals) return true;
             bool bubbleEligible = settings.CharacterLines && !focus.IsActive && !Mane5VisitInProgress;
             return rainbowBubble.IsFading(interactionClock.ElapsedMilliseconds, bubbleEligible, false);
@@ -672,7 +672,7 @@ namespace RainbowDashDesktop
         {
             if (rainbowFx == null || burstCanvas == null || speechBubble == null) return;
 
-            if (IsDocked || dockLeaving || !IsVisible)
+            if (IsDocked || dockLeaving || !IsVisible || IsGameBottom)
             {
                 rainbowFx.BackCanvas.Visibility = Visibility.Collapsed;
                 rainbowFx.FrontCanvas.Visibility = Visibility.Collapsed;

@@ -879,7 +879,7 @@ namespace RainbowDashDesktop
         {
             long now = interactionClock.ElapsedMilliseconds;
             return settings.AutonomousPatrol && !ReduceMotionEnabled && !demo && !smokeTest && positioned && IsVisible && !closing &&
-                !IsDocked && !dockLeaving && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() && !Mane5VisitInProgress &&
+                !IsDocked && !dockLeaving && !IsGameBottom && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() && !Mane5VisitInProgress &&
                 (!SittingIdleInProgress || sittingIdle.AllowsPatrolBreak(now)) &&
                 rest.CanRunIdleExtras && wakeVisualHoldState == null && EffectiveRestPreview == null &&
                 manualState == null && shownState == "idle" && playback.VisualState == "idle" &&

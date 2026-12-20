@@ -74,7 +74,7 @@ namespace RainbowDashDesktop
         {
             return settings.VisitorVisitsEnabled && mane5Art != null && mane5Art.Complete &&
                 !ReduceMotionEnabled && !ReducedMotionActive && !demo && !smokeTest && positioned && IsVisible && !closing &&
-                !IsDocked && !dockLeaving && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() &&
+                !IsDocked && !dockLeaving && !IsGameBottom && !focus.IsActive && !drag.IsPressed && !MenuIsOpen() &&
                 !PatrolInProgress && !SittingIdleInProgress && !PetTouchInProgress && !enhancedAction.Active && gazeFrame < 0 &&
                 mane5Phase == Mane5VisitPhase.Inactive && rest.CanRunIdleExtras && wakeVisualHoldState == null &&
                 EffectiveRestPreview == null && manualState == null && shownState == "idle" &&
@@ -84,7 +84,7 @@ namespace RainbowDashDesktop
         internal bool StartMane5Visit(Mane5Visitor visitor, long now, bool manual)
         {
             if (mane5Art == null || !mane5Art.HasVisitor(visitor)) return false;
-            if (closing || !IsVisible || IsDocked || focus.IsActive || drag.IsPressed || ReducedMotionActive) return false;
+            if (closing || !IsVisible || IsGameBottom || IsDocked || focus.IsActive || drag.IsPressed || ReducedMotionActive) return false;
 
             if (manual)
             {

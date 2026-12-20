@@ -148,6 +148,8 @@ internal static class EdgeUiTests
                 }
                 settings.Scale = 1; Call(window, "ApplyScaleAndCollapse"); window.UpdateLayout();
                 CheckMixedDpiDragAndPlacement(window, settings, monitors[0].WorkArea);
+                CheckGameDrag(window, settings, monitors);
+                CheckQuickRelease(window, settings, monitors);
                 // Exercise the actual release integration using the real rendered pony
                 // alpha bounds, including an overshoot caused by holding its center.
                 foreach (DockEdge edge in new DockEdge[] { DockEdge.Left, DockEdge.Right, DockEdge.Top, DockEdge.Bottom })
@@ -288,6 +290,102 @@ internal static class EdgeUiTests
         settings.Left = Double.NaN;
         settings.Top = Double.NaN;
         Set(window, "gesturePixelsToDips", originalDpi);
+    }
+
+    private static void CheckGameDrag(PetWindow window, UiSettings settings, IList<EdgeMonitor> monitors)
+    {
+        Rect work = monitors[0].WorkArea;
+        window.Left = work.Left + (work.Width - window.Width) / 2;
+        window.Top = work.Top + (work.Height - window.Height) / 2;
+        Point start = NativePosition(window);
+        Point press = start + new Vector(120, 110);
+        DragInteractionController drag = (DragInteractionController)Field(window, "drag");
+        Matrix toDips = (Matrix)Call(window, "ScreenPixelsToDips");
+        Set(window, "gesturePixelsToDips", toDips);
+        Set(window, "lastLocalPressAt", 1000L);
+        Call(window, "BeginScreenDrag", press, press, true);
+        Call(window, "PollPointerGesture", press, 1016L, false, true, true);
+        Check(drag.IsPressed && !drag.IsDragging, "A blocked global button query cannot turn a local press into a click.");
+        Vector step = new Vector(24, 6);
+        for (int i = 1; i <= 4; i++)
+        {
+            Call(window, "PollPointerGesture", press + step * i, 1016L + i * 16, i == 2, true, true);
+            Check(drag.IsDragging && NativePosition(window) == start + step * i,
+                "The physical grab offset survives missing and intermittent global button state.");
+        }
+        Call(window, "PollPointerGesture", press + step * 4, 1200L, false, false, true);
+        Check(!drag.IsPressed && NativePosition(window) == start + step * 4 && !(bool)Field(window, "manualInteraction"),
+            "A real release ends the drag at the last position without triggering an interaction.");
+        Set(window, "lastLocalPressAt", 2000L);
+        Call(window, "BeginScreenDrag", press, press, true);
+        Call(window, "PollPointerGesture", press + step, 2500L, false, true, false);
+        Check(!drag.IsPressed && NativePosition(window) == start + step * 4 && !(bool)Field(window, "manualInteraction"),
+            "A stale local button after capture loss cannot move or click the pet.");
+        Call(window, "BeginScreenDrag", press, press, false);
+        Call(window, "PollPointerGesture", press + step, 2700L, true, false, false);
+        Check(drag.IsDragging && NativePosition(window) == start + step * 5,
+            "Global tracking continues when WPF loses capture but the button is held.");
+        Call(window, "FinishPointerGesture", false);
+
+        EdgeDockTarget dock = EdgeDockGeometry.Resolve(DockEdge.Left, monitors[0].Id, .5, monitors, false);
+        if (dock == null) return;
+        settings.ReduceMotion = true;
+        Call(window, "EnterDock", dock, false);
+        window.UpdateLayout();
+        Point edge = NativePosition(window) + new Vector(32, 60);
+        Set(window, "edgePressPixels", edge);
+        Set(window, "edgePressed", true);
+        Set(window, "lastLocalPressAt", 3000L);
+        Call(window, "PollPointerGesture", edge, 3016L, false, true, true);
+        Check((bool)Field(window, "edgePressed") && Field(window, "dockTarget") != null,
+            "An unavailable global button does not turn an edge press into a click.");
+        Point pulled = edge + new Vector((EdgeDockGeometry.UndockDistance + 40) / toDips.M11, 0);
+        Call(window, "PollPointerGesture", pulled, 3032L, false, true, true);
+        Check(drag.IsDragging && Field(window, "dockTarget") == null, "The held edge press still pulls the pet out.");
+        Call(window, "ReleasePointerAt", pulled);
+        settings.ReduceMotion = false;
+    }
+
+    private static void CheckQuickRelease(PetWindow window, UiSettings settings, IList<EdgeMonitor> monitors)
+    {
+        Rect work = monitors[0].WorkArea;
+        window.Left = work.Left + (work.Width - window.Width) / 2;
+        window.Top = work.Top + (work.Height - window.Height) / 2;
+        Point origin = NativePosition(window);
+        Point press = origin + new Vector(105, 115);
+        Vector delta = new Vector(50, 36);
+        Call(window, "BeginScreenDrag", press, press, true);
+        Call(window, "ReleasePointerAt", press + delta);
+        DragInteractionController drag = (DragInteractionController)Field(window, "drag");
+        Check(NativePosition(window) == origin + delta && !drag.IsPressed && !(bool)Field(window, "manualInteraction"),
+            "A fast drag uses its release point without triggering a pet click.");
+        Call(window, "ReleasePointerAt", press + delta + delta);
+        Check(NativePosition(window) == origin + delta, "A second release after the polled release cannot move the pet again.");
+
+        settings.ReduceMotion = true;
+        foreach (DockEdge edge in new[] { DockEdge.Left, DockEdge.Right, DockEdge.Top, DockEdge.Bottom })
+        {
+            EdgeDockTarget target = EdgeDockGeometry.Resolve(edge, monitors[0].Id, .5, monitors, false);
+            if (target == null) continue;
+            Call(window, "EnterDock", target, false); window.UpdateLayout();
+            Matrix pixelsToDips = (Matrix)Call(window, "ScreenPixelsToDips");
+            Set(window, "gesturePixelsToDips", pixelsToDips);
+            Matrix toPixels = pixelsToDips;
+            toPixels.Invert();
+            Vector inward = edge == DockEdge.Left ? new Vector(1, 0) : edge == DockEdge.Right ? new Vector(-1, 0) :
+                edge == DockEdge.Top ? new Vector(0, 1) : new Vector(0, -1);
+            press = NativePosition(window) + new Vector(56, 48);
+            Set(window, "edgePressPixels", press);
+            Set(window, "edgePressed", true);
+            Call(window, "ReleasePointerAt", press + toPixels.Transform(inward * (EdgeDockGeometry.UndockDistance + 72)));
+            window.UpdateLayout();
+            Check(Field(window, "dockTarget") == null && !(bool)Field(window, "edgePressed") && !drag.IsPressed &&
+                !window.IsMouseCaptureWithin, edge + " quick pull undocks and leaves no gesture or capture active.");
+            Rect expanded = EdgeDockGeometry.UndockBounds(target, new Size(window.Width, window.Height), monitors);
+            Near((new Point(window.Left, window.Top) - expanded.TopLeft) * inward, 72,
+                edge + " pull includes travel beyond the undock threshold even without move events.");
+        }
+        settings.ReduceMotion = false;
     }
 
     private static void CheckSideExit(PetWindow window, DockEdge edge)

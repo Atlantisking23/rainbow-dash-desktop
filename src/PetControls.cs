@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -97,9 +98,12 @@ namespace RainbowDashDesktop
         }
     }
 
+    internal enum FullscreenPetLayer { FollowDesktop = 0, Top = 1, Bottom = 2 }
+
     internal sealed partial class UiSettings
     {
         public bool KeepOnTop = true;
+        public FullscreenPetLayer GameWindowLayer = FullscreenPetLayer.FollowDesktop;
         public bool ReduceMotion;
     }
 
@@ -179,9 +183,90 @@ namespace RainbowDashDesktop
         private void SetKeepOnTop(bool enabled)
         {
             settings.KeepOnTop = enabled;
-            Topmost = enabled;
-            SyncRainbowFxPlacement();
+            ApplyFullscreenSample(fullscreenOnPetMonitor);
             SaveSettings();
+        }
+
+        private bool fullscreenOnPetMonitor;
+        private FullscreenPetLayer activeGameWindowLayer;
+        private bool IsGameBottom { get { return activeGameWindowLayer == FullscreenPetLayer.Bottom; } }
+
+        internal static FullscreenPetLayer ResolveGameWindowLayer(FullscreenPetLayer choice, bool fullscreenOnPetMonitor)
+        {
+            return fullscreenOnPetMonitor && (choice == FullscreenPetLayer.Top || choice == FullscreenPetLayer.Bottom)
+                ? choice : FullscreenPetLayer.FollowDesktop;
+        }
+
+        private void SetGameWindowLayer(FullscreenPetLayer layer)
+        {
+            settings.GameWindowLayer = layer;
+            if (!drag.IsPressed && !edgePressed) ApplyFullscreenSample(fullscreenOnPetMonitor);
+            SaveSettings();
+        }
+
+        private void ApplyFullscreenSample(bool fullscreen)
+        {
+            FullscreenPetLayer layer = ResolveGameWindowLayer(settings.GameWindowLayer, fullscreen);
+            bool topmost = layer == FullscreenPetLayer.Top || (layer == FullscreenPetLayer.FollowDesktop && settings.KeepOnTop);
+            if (fullscreenOnPetMonitor != fullscreen || activeGameWindowLayer != layer || Topmost != topmost)
+            {
+                IntPtr handle = new WindowInteropHelper(this).Handle;
+                bool wasBottom = IsGameBottom;
+                if (Topmost != topmost) Topmost = topmost;
+                if (layer == FullscreenPetLayer.Bottom && !DesktopInterop.LowerPetNoActivate(handle)) return;
+                fullscreenOnPetMonitor = fullscreen;
+                activeGameWindowLayer = layer;
+                DesktopInterop.SetClickThrough(handle, IsGameBottom);
+                if (IsGameBottom)
+                {
+                    CancelPatrol(interactionClock.ElapsedMilliseconds);
+                    CancelMane5Visit(interactionClock.ElapsedMilliseconds, false);
+                }
+                else if (topmost) DesktopInterop.BringToTopmostNoActivate(handle);
+                else if (wasBottom) DesktopInterop.RestoreNormalPetLayer(handle);
+                SyncRainbowFxPlacement();
+                SyncMane5VisitPlacement();
+            }
+            UpdateFocusMode();
+        }
+
+        private const string GameLayerMenuTitle = "全屏游戏窗口层级";
+        private static readonly string[] GameLayerLabels = { "跟随桌面设置", "游戏时置顶", "游戏时置底" };
+
+        private MenuItem BuildGameWindowLayerMenu()
+        {
+            MenuItem menu = new MenuItem { Header = GameLayerMenuTitle, ToolTip = "置顶和置底也适用于同屏的 Unity 窗口化游戏。置底后可从托盘切回置顶。" };
+            for (int i = 0; i < GameLayerLabels.Length; i++)
+            {
+                FullscreenPetLayer layer = (FullscreenPetLayer)i;
+                MenuItem item = new MenuItem { Header = GameLayerLabels[i], IsCheckable = true, IsChecked = layer == settings.GameWindowLayer, Tag = layer };
+                item.Click += delegate { SetGameWindowLayer(layer); };
+                menu.Items.Add(item);
+            }
+            menu.SubmenuOpened += delegate
+            {
+                foreach (MenuItem item in menu.Items)
+                    item.IsChecked = (FullscreenPetLayer)item.Tag == settings.GameWindowLayer;
+            };
+            return menu;
+        }
+
+        private void AddGameWindowLayerTrayMenu(Forms.ContextMenuStrip trayMenu)
+        {
+            Forms.ToolStripMenuItem menu = new Forms.ToolStripMenuItem(GameLayerMenuTitle);
+            for (int i = 0; i < GameLayerLabels.Length; i++)
+            {
+                FullscreenPetLayer layer = (FullscreenPetLayer)i;
+                Forms.ToolStripMenuItem item = new Forms.ToolStripMenuItem(GameLayerLabels[i]) { Tag = layer, Checked = layer == settings.GameWindowLayer };
+                item.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate { SetGameWindowLayer(layer); })); };
+                menu.DropDownItems.Add(item);
+            }
+            menu.DropDownOpening += delegate
+            {
+                foreach (Forms.ToolStripMenuItem item in menu.DropDownItems)
+                    item.Checked = (FullscreenPetLayer)item.Tag == settings.GameWindowLayer;
+            };
+            trayMenu.Items.Add(menu);
         }
 
         private void SetReduceMotion(bool enabled)
