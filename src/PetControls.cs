@@ -1,4 +1,7 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -183,11 +186,13 @@ namespace RainbowDashDesktop
         private void SetKeepOnTop(bool enabled)
         {
             settings.KeepOnTop = enabled;
-            ApplyFullscreenSample(fullscreenOnPetMonitor);
+            ApplyFullscreenSample(fullscreenOnPetMonitor, foregroundGameElevated);
             SaveSettings();
         }
 
         private bool fullscreenOnPetMonitor;
+        private bool foregroundGameElevated;
+        private bool showedElevatedGameHint;
         private FullscreenPetLayer activeGameWindowLayer;
         private bool IsGameBottom { get { return activeGameWindowLayer == FullscreenPetLayer.Bottom; } }
 
@@ -200,21 +205,32 @@ namespace RainbowDashDesktop
         private void SetGameWindowLayer(FullscreenPetLayer layer)
         {
             settings.GameWindowLayer = layer;
-            if (!drag.IsPressed && !edgePressed) ApplyFullscreenSample(fullscreenOnPetMonitor);
+            if (!drag.IsPressed && !edgePressed) ApplyFullscreenSample(fullscreenOnPetMonitor, foregroundGameElevated);
             SaveSettings();
         }
 
         private void ApplyFullscreenSample(bool fullscreen)
+        { ApplyFullscreenSample(fullscreen, false); }
+
+        private void ApplyFullscreenSample(bool fullscreen, bool gameElevated)
         {
             FullscreenPetLayer layer = ResolveGameWindowLayer(settings.GameWindowLayer, fullscreen);
             bool topmost = layer == FullscreenPetLayer.Top || (layer == FullscreenPetLayer.FollowDesktop && settings.KeepOnTop);
-            if (fullscreenOnPetMonitor != fullscreen || activeGameWindowLayer != layer || Topmost != topmost)
+            bool elevated = fullscreen && gameElevated;
+            if (fullscreenOnPetMonitor != fullscreen || activeGameWindowLayer != layer || Topmost != topmost || foregroundGameElevated != elevated)
             {
                 IntPtr handle = new WindowInteropHelper(this).Handle;
+                if (handle == IntPtr.Zero) return;
                 bool wasBottom = IsGameBottom;
+                bool previousTopmost = Topmost;
                 if (Topmost != topmost) Topmost = topmost;
-                if (layer == FullscreenPetLayer.Bottom && !DesktopInterop.LowerPetNoActivate(handle)) return;
+                if (layer == FullscreenPetLayer.Bottom && !DesktopInterop.LowerPetNoActivate(handle))
+                {
+                    if (Topmost != previousTopmost) Topmost = previousTopmost;
+                    return;
+                }
                 fullscreenOnPetMonitor = fullscreen;
+                foregroundGameElevated = elevated;
                 activeGameWindowLayer = layer;
                 DesktopInterop.SetClickThrough(handle, IsGameBottom);
                 if (IsGameBottom)
@@ -226,8 +242,103 @@ namespace RainbowDashDesktop
                 else if (wasBottom) DesktopInterop.RestoreNormalPetLayer(handle);
                 SyncRainbowFxPlacement();
                 SyncMane5VisitPlacement();
+                MaybeNotifyElevatedGameLimitation();
             }
             UpdateFocusMode();
+        }
+
+        private void MaybeNotifyElevatedGameLimitation()
+        {
+            if (showedElevatedGameHint || demo || smokeTest || closing) return;
+            if (activeGameWindowLayer != FullscreenPetLayer.Top || !foregroundGameElevated || DesktopInterop.IsCurrentProcessElevated()) return;
+            showedElevatedGameHint = true;
+            if (tray != null && tray.Visible)
+            {
+                try
+                {
+                    tray.ShowBalloonTip(5500,
+                        "云宝 · 检测到管理员权限游戏",
+                        "当前游戏以管理员身份运行，普通权限桌宠可能无法置顶点击。可在托盘选「以管理员身份重启」；独占全屏请改无边框全屏。",
+                        Forms.ToolTipIcon.Info);
+                }
+                catch { }
+            }
+        }
+
+        internal static ProcessStartInfo BuildElevatedRestartStartInfo(string executablePath, int waitPid)
+        {
+            if (String.IsNullOrWhiteSpace(executablePath)) return null;
+            string full;
+            try { full = Path.GetFullPath(executablePath); }
+            catch { return null; }
+            if (!File.Exists(full)) return null;
+            return new ProcessStartInfo
+            {
+                FileName = full,
+                Arguments = waitPid > 0 ? "--wait-pid " + waitPid.ToString(CultureInfo.InvariantCulture) : "",
+                WorkingDirectory = Path.GetDirectoryName(full) ?? "",
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+        }
+
+        private bool RestartAsAdministrator()
+        {
+            if (demo || smokeTest || DesktopInterop.IsCurrentProcessElevated()) return false;
+            ProcessStartInfo psi = BuildElevatedRestartStartInfo(CurrentAutoStartExecutablePath(), Process.GetCurrentProcess().Id);
+            if (psi == null) return false;
+            try
+            {
+                SaveSettings();
+                Process.Start(psi);
+                Application.Current.Shutdown();
+                return true;
+            }
+            catch (Win32Exception ex)
+            {
+                // 1223 = ERROR_CANCELLED (user declined the UAC prompt).
+                if (ex.NativeErrorCode != 1223)
+                    MessageBox.Show(this, "无法以管理员身份重启：" + ex.Message, "云宝 · 管理员权限", MessageBoxButton.OK, MessageBoxImage.Information);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "无法以管理员身份重启：" + ex.Message, "云宝 · 管理员权限", MessageBoxButton.OK, MessageBoxImage.Information);
+                return false;
+            }
+        }
+
+        private MenuItem BuildRestartElevatedMenuItem(MenuItem parent)
+        {
+            bool elevated = DesktopInterop.IsCurrentProcessElevated();
+            MenuItem item = new MenuItem
+            {
+                Header = elevated ? "已以管理员身份运行" : "以管理员身份重启",
+                IsCheckable = elevated,
+                IsChecked = elevated,
+                IsEnabled = !elevated,
+                ToolTip = elevated
+                    ? "当前已具备管理员权限，可覆盖并点击管理员权限的窗口化/无边框游戏（独占全屏仍需在游戏内改为无边框全屏）。"
+                    : "当游戏以管理员身份运行（受 Windows 权限隔离限制）无法置顶或点击云宝时，点击此处提权重启；独占全屏请先在游戏内设为无边框全屏。"
+            };
+            ToolTipService.SetShowOnDisabled(item, true);
+            item.Click += delegate { RestartAsAdministrator(); };
+            return item;
+        }
+
+        private void AddRestartElevatedTrayItem(Forms.ContextMenuStrip trayMenu)
+        {
+            bool elevated = DesktopInterop.IsCurrentProcessElevated();
+            Forms.ToolStripMenuItem item = new Forms.ToolStripMenuItem(elevated ? "已以管理员身份运行" : "以管理员身份重启")
+            {
+                Checked = elevated,
+                Enabled = !elevated,
+                ToolTipText = elevated
+                    ? "已具备管理员权限，支持管理员游戏置顶点击"
+                    : "遇到管理员权限游戏无法点击云宝时，使用此项提权重启"
+            };
+            item.Click += delegate { Dispatcher.BeginInvoke(new Action(delegate { RestartAsAdministrator(); })); };
+            trayMenu.Items.Add(item);
         }
 
         private const string GameLayerMenuTitle = "全屏游戏窗口层级";
@@ -235,7 +346,11 @@ namespace RainbowDashDesktop
 
         private MenuItem BuildGameWindowLayerMenu()
         {
-            MenuItem menu = new MenuItem { Header = GameLayerMenuTitle, ToolTip = "置顶和置底也适用于同屏的 Unity 窗口化游戏。置底后可从托盘切回置顶。" };
+            MenuItem menu = new MenuItem
+            {
+                Header = GameLayerMenuTitle,
+                ToolTip = "置顶和置底支持无边框全屏及同屏常见引擎（Unity / 虚幻 / SDL / GLFW / Riot / Valve 等）窗口化游戏。独占全屏请改无边框全屏；管理员权限游戏可选「以管理员身份重启」。置底后可从托盘切回置顶。"
+            };
             for (int i = 0; i < GameLayerLabels.Length; i++)
             {
                 FullscreenPetLayer layer = (FullscreenPetLayer)i;

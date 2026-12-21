@@ -26,12 +26,36 @@ namespace RainbowDashDesktop
         internal static readonly string UserDirectory = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RainbowDashDesktop");
 
+        internal static int ParseWaitPid(string[] args)
+        {
+            if (args == null) return 0;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                int pid;
+                if (args[i] == "--wait-pid" && Int32.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out pid) && pid > 0)
+                    return pid;
+            }
+            return 0;
+        }
+
+        private static void WaitForExitingProcess(int pid)
+        {
+            if (pid <= 0 || pid == Process.GetCurrentProcess().Id) return;
+            try
+            {
+                using (Process old = Process.GetProcessById(pid))
+                    old.WaitForExit(5000);
+            }
+            catch { }
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
             Mutex instance = null;
             EventWaitHandle restore = null;
             bool special = args.Any(delegate(string value) { return value == "--smoke-test" || value == "--render-preview" || value == "--preview-rest" || value == "--preview-tank"; });
+            int waitPid = ParseWaitPid(args);
             try
             {
                 Directory.CreateDirectory(UserDirectory);
@@ -40,13 +64,21 @@ namespace RainbowDashDesktop
                 RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
                 if (!special)
                 {
-                    bool created;
-                    instance = new Mutex(true, "Local\\RainbowDashDesktop.Pet", out created);
+                    if (waitPid > 0) WaitForExitingProcess(waitPid);
+                    bool created = false;
+                    int attempts = waitPid > 0 ? 12 : 1;
+                    for (int attempt = 0; attempt < attempts; attempt++)
+                    {
+                        instance = new Mutex(true, "Local\\RainbowDashDesktop.Pet", out created);
+                        if (created) break;
+                        instance.Dispose();
+                        instance = null;
+                        if (attempt + 1 < attempts) Thread.Sleep(150);
+                    }
                     if (!created)
                     {
                         try { using (EventWaitHandle signal = EventWaitHandle.OpenExisting("Local\\RainbowDashDesktop.Restore")) signal.Set(); }
                         catch { }
-                        instance.Dispose();
                         return 0;
                     }
                     restore = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\RainbowDashDesktop.Restore");
@@ -2197,8 +2229,10 @@ namespace RainbowDashDesktop
                 lastFocusPoll = now;
                 FullscreenInfo fullscreen;
                 bool includeWindowedPlayer = settings.GameWindowLayer != FullscreenPetLayer.FollowDesktop;
-                ApplyFullscreenSample(DesktopInterop.TryGetForegroundGame(handle, includeWindowedPlayer, out fullscreen) &&
-                    DesktopInterop.IsOnSameMonitor(handle, fullscreen.WindowHandle));
+                bool sameMonitorGame = DesktopInterop.TryGetForegroundGame(handle, includeWindowedPlayer, out fullscreen) &&
+                    DesktopInterop.IsOnSameMonitor(handle, fullscreen.WindowHandle);
+                bool elevatedGame = sameMonitorGame && DesktopInterop.IsWindowElevatedAboveSelf(fullscreen.WindowHandle);
+                ApplyFullscreenSample(sameMonitorGame, elevatedGame);
             }
             Point physical;
             if (!IsGameBottom && DesktopInterop.TryGetCursor(out physical))
@@ -2686,6 +2720,7 @@ namespace RainbowDashDesktop
             windowMenu.Items.Add(autoFocus);
             windowMenu.Items.Add(new Separator());
             windowMenu.Items.Add(BuildAutoStartMenuItem(windowMenu));
+            windowMenu.Items.Add(BuildRestartElevatedMenuItem(windowMenu));
             menu.Items.Add(windowMenu);
 
             menu.Items.Add(new Separator());
@@ -2744,6 +2779,7 @@ namespace RainbowDashDesktop
                 menu.Items.Add(focusItem);
                 AddPetControlTrayItems(menu);
                 AddGameWindowLayerTrayMenu(menu);
+                AddRestartElevatedTrayItem(menu);
                 menu.Items.Add(new Forms.ToolStripSeparator());
                 trayCheckUpdateItem = new Forms.ToolStripMenuItem("检查更新");
                 trayCheckUpdateItem.Click += delegate { Dispatcher.BeginInvoke(new Action(CheckForProjectUpdates)); };

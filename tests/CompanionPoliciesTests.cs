@@ -93,10 +93,20 @@ internal static class CompanionPoliciesTests
             const long playerStyle = 0x16CA0000;
             Check(DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClass", false, playerStyle, true),
                 "Explicit game layers apply to the windowed Unity player.");
+            foreach (string engineClass in new string[] { "UnrealWindow", "LaunchUnrealUWindowsClient", "SDL_app", "GLFW30", "LWJGL", "RiotWindowClass", "Valve001", "CryENGINE", "unrealwindow" })
+            {
+                Check(DesktopInterop.IsGameCandidate(player, monitor, playerWork, engineClass, false, playerStyle, true),
+                    "Explicit game layers recognize common windowed game engine class: " + engineClass);
+                Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, engineClass, false, playerStyle, false),
+                    "Windowed game engine class does not trigger automatic fullscreen docking: " + engineClass);
+            }
             Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClass", false, playerStyle, false),
                 "A windowed player must not trigger automatic fullscreen docking.");
-            Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClassPopup", false, playerStyle, true),
+            Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClassPopup", false, playerStyle, true) &&
+                !DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnrealWindowTool", false, playerStyle, true),
                 "Partial class matches do not trigger the game layer.");
+            Check(!DesktopInterop.IsWindowElevatedAboveSelf(IntPtr.Zero),
+                "Zero window handle never reports elevated foreground interference.");
             Check(!DesktopInterop.IsGameCandidate(player, monitor, playerWork, "UnityWndClass", false, 0x36CA0000, true),
                 "A minimized player is ignored even before its bounds change.");
             Check(!DesktopInterop.IsGameCandidate(playerWork, monitor, playerWork, "Chrome_WidgetWin_1", true, 0x15070000, true),

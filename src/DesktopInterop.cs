@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
@@ -71,6 +72,24 @@ namespace RainbowDashDesktop
         [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)] private static extern IntPtr SetWindowLong64(IntPtr window, int index, IntPtr value);
         [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
         [DllImport("kernel32.dll")] private static extern void SetLastError(uint value);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+        [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+        [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, out uint tokenInformation, int tokenInformationLength, out int returnLength);
+        private const uint ProcessQueryLimitedInformation = 0x1000, TokenQuery = 0x0008;
+        private const int TokenElevationClass = 20, ErrorAccessDenied = 5;
+        private static readonly HashSet<string> WindowedGameClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "UnityWndClass",
+            "UnrealWindow",
+            "LaunchUnrealUWindowsClient",
+            "SDL_app",
+            "GLFW30",
+            "LWJGL",
+            "RiotWindowClass",
+            "Valve001",
+            "CryENGINE"
+        };
         private static long Style(IntPtr window, int index)
         { return IntPtr.Size == 8 ? GetWindowLong64(window, index).ToInt64() : (uint)GetWindowLong32(window, index); }
         private static Rect RectOf(NativeRect value)
@@ -133,10 +152,14 @@ namespace RainbowDashDesktop
                 String.Equals(name, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(name, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
         }
+        internal static bool IsWindowedGameClass(string name)
+        {
+            return !String.IsNullOrEmpty(name) && WindowedGameClasses.Contains(name);
+        }
         internal static bool IsGameCandidate(Rect window, Rect monitor, Rect work, string name, bool zoomed, long style, bool includeWindowedPlayer)
         {
             if ((style & WsMinimize) != 0) return false;
-            if (includeWindowedPlayer && name == "UnityWndClass" && window.Width > 0 && window.Height > 0 && window.IntersectsWith(monitor))
+            if (includeWindowedPlayer && IsWindowedGameClass(name) && window.Width > 0 && window.Height > 0 && window.IntersectsWith(monitor))
                 return true;
             return IsFullscreenCandidate(window, monitor, work, name, zoomed, style);
         }
@@ -169,6 +192,48 @@ namespace RainbowDashDesktop
         {
             IntPtr monitor = MonitorFromWindow(first, 0);
             return monitor != IntPtr.Zero && monitor == MonitorFromWindow(second, 0);
+        }
+
+        internal static bool IsCurrentProcessElevated()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    return identity != null && new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch { return false; }
+        }
+
+        internal static bool IsWindowElevatedAboveSelf(IntPtr targetWindow)
+        {
+            if (targetWindow == IntPtr.Zero || IsCurrentProcessElevated() || !IsWindow(targetWindow)) return false;
+            uint pid;
+            if (GetWindowThreadProcessId(targetWindow, out pid) == 0 || pid == 0 || pid == (uint)Process.GetCurrentProcess().Id)
+                return false;
+
+            IntPtr processHandle = IntPtr.Zero;
+            IntPtr tokenHandle = IntPtr.Zero;
+            try
+            {
+                processHandle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+                if (processHandle == IntPtr.Zero)
+                    return Marshal.GetLastWin32Error() == ErrorAccessDenied;
+
+                if (!OpenProcessToken(processHandle, TokenQuery, out tokenHandle))
+                    return Marshal.GetLastWin32Error() == ErrorAccessDenied;
+
+                uint elevated;
+                int returned;
+                return GetTokenInformation(tokenHandle, TokenElevationClass, out elevated, sizeof(uint), out returned) && elevated != 0;
+            }
+            catch { return false; }
+            finally
+            {
+                if (tokenHandle != IntPtr.Zero) CloseHandle(tokenHandle);
+                if (processHandle != IntPtr.Zero) CloseHandle(processHandle);
+            }
         }
 
         internal static bool LowerPetNoActivate(IntPtr ownWindow)

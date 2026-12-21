@@ -111,6 +111,7 @@ internal static class PetControlsTests
 
                 TestGameWindowLayer(window);
                 TestWindowsAutoStart(window);
+                TestElevationRestartControls(window);
 
                 Console.WriteLine("PASS PetControlsTests " + checks + " checks");
                 result = 0;
@@ -244,5 +245,55 @@ internal static class PetControlsTests
             try { Registry.CurrentUser.DeleteSubKeyTree(testSubKey, false); } catch { }
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
         }
+    }
+
+    private static void TestElevationRestartControls(PetWindow window)
+    {
+        Check(App.ParseWaitPid(new string[] { "--wait-pid", "4321" }) == 4321 &&
+            App.ParseWaitPid(new string[] { "--demo", "--wait-pid", "99" }) == 99 &&
+            App.ParseWaitPid(new string[] { "--wait-pid", "-5" }) == 0 &&
+            App.ParseWaitPid(new string[] { "--wait-pid" }) == 0 &&
+            App.ParseWaitPid(null) == 0,
+            "App.ParseWaitPid parses valid handoff PIDs and rejects malformed arguments.");
+
+        string tempExe = Path.Combine(Path.GetTempPath(), "rd-elev-test-" + Guid.NewGuid().ToString("N") + ".exe");
+        try
+        {
+            File.WriteAllText(tempExe, "stub");
+            ProcessStartInfo psi = PetWindow.BuildElevatedRestartStartInfo(tempExe, 777);
+            Check(psi != null && psi.Verb == "runas" && psi.UseShellExecute &&
+                psi.FileName == Path.GetFullPath(tempExe) && psi.Arguments == "--wait-pid 777",
+                "BuildElevatedRestartStartInfo constructs a standard UAC runas handoff command.");
+            Check(PetWindow.BuildElevatedRestartStartInfo(tempExe + ".missing", 777) == null,
+                "BuildElevatedRestartStartInfo rejects non-existent executable paths.");
+        }
+        finally
+        {
+            try { if (File.Exists(tempExe)) File.Delete(tempExe); } catch { }
+        }
+
+        bool demoElevated = (bool)typeof(PetWindow).GetMethod("RestartAsAdministrator", Hidden).Invoke(window, null);
+        Check(!demoElevated, "Demo/smoke-test windows never trigger a real UAC prompt.");
+
+        MenuItem display = Field<Grid>(window, "root").ContextMenu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "窗口与显示");
+        string[] displayHeaders = display.Items.OfType<MenuItem>().Select(m => (string)m.Header).ToArray();
+        Check(displayHeaders.Contains("以管理员身份重启") || displayHeaders.Contains("已以管理员身份运行"),
+            "Window & Display menu exposes the administrator restart/status item.");
+
+        using (Forms.ContextMenuStrip tray = new Forms.ContextMenuStrip())
+        {
+            Call(window, "AddRestartElevatedTrayItem", tray);
+            Check(tray.Items.Count == 1 && (tray.Items[0].Text == "以管理员身份重启" || tray.Items[0].Text == "已以管理员身份运行"),
+                "System tray menu exposes the administrator restart/status item.");
+        }
+
+        // Verify ApplyFullscreenSample ignores calls before a window handle exists without mutating Topmost.
+        PetWindow unshown = new PetWindow(new[] { "--demo", "--smoke-test" }, null);
+        bool initialTop = unshown.Topmost;
+        UiSettings unshownSettings = Field<UiSettings>(unshown, "settings");
+        unshownSettings.GameWindowLayer = FullscreenPetLayer.Bottom;
+        Call(unshown, "ApplyFullscreenSample", true);
+        Check(unshown.Topmost == initialTop && !Field<bool>(unshown, "fullscreenOnPetMonitor"),
+            "ApplyFullscreenSample before HWND creation leaves Topmost and layer state unchanged.");
     }
 }
